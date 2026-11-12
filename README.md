@@ -50,6 +50,16 @@ yet. Lab results so far:
 - An offline LAS activation does **not** move from ESXi to KVM, see
   [Rebuild with the same identity](docs/vmware.md#rebuild-with-the-same-identity-keeps-an-offline-las-license).
 
+## Day 2: firmware upgrade
+
+Upgrading a deployed VPX (or any NetScaler) to a new build is in
+[netscaler-nitro](https://github.com/bensplittgerber/netscaler-nitro):
+[`Update-NsFirmware.ps1`](https://github.com/bensplittgerber/netscaler-nitro/blob/main/scripts/Update-NsFirmware.ps1)
+uploads the build, takes a backup, runs the pre-check, installs, reboots and verifies the new build over NITRO,
+using the same pinned management key as the deploy. HA pairs: secondary first, then failover. Tested on VPX on
+ESXi and KVM (14.1-73.49 -> 73.58), see
+[docs/firmware-upgrade.md](https://github.com/bensplittgerber/netscaler-nitro/blob/main/docs/firmware-upgrade.md).
+
 ## Requirements
 
 Windows, PowerShell 7.2+, VMware PowerCLI, the VPX OVF package on a datastore of the host, HTTPS to the ESXi host and
