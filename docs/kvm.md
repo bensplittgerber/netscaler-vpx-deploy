@@ -1,8 +1,43 @@
 # Deploying a VPX on KVM (libvirt)
 
-Two steps. First `kvm/vpx-create.sh` runs as root on the KVM host and creates the VM with a first-boot userdata ISO.
-Then `vmware/Deploy-NsVpx.ps1 -InitNsroot -FirstLogin` runs from Windows and does the NITRO part, the same code as the
-ESXi deploy. Validated on NetScaler 14.1-73.49 (Ubuntu host, libvirt, VPX on a Linux bridge).
+`kvm/vpx-create.sh` runs as root on the KVM host and creates the VM with a first-boot userdata ISO. The NITRO
+bootstrap then runs on **Linux** (`kvm/ns-init.sh`, also chained by `vpx-create.sh INIT=1`: one command, no Windows) or
+from **Windows** (`vmware/Deploy-NsVpx.ps1 -InitNsroot -FirstLogin`). Both do the same steps: management key pinned
+on first contact, forced nsroot change, CallHome + MBF off, save. Validated on NetScaler 14.1-73.49 (Ubuntu host,
+libvirt, VPX on a Linux bridge).
+
+## Linux only (one command)
+
+```sh
+# KVM host: create, masked prompts (default + new nsroot password), wait for the VPX, bootstrap, remove the ISO
+sudo INIT=1 BASE=/var/lib/libvirt/images/base/NSVPX-KVM-14.1-xx.xx_nc_64.qcow2 NET=lan \
+     DNS=192.0.2.53 NTP=192.0.2.123 sh kvm/vpx-create.sh ns01 192.0.2.10 192.0.2.1
+
+# unattended: secrets from files instead of prompts (folder 0700, files 'default' and 'new')
+sudo INIT=1 SECRETS_DIR=/run/ns-secrets BASE=... NET=lan sh kvm/vpx-create.sh ns01 192.0.2.10 192.0.2.1
+```
+
+`kvm/ns-init.sh` also runs on its own, against any VPX it reaches over HTTPS:
+
+```sh
+sh kvm/ns-init.sh --first-login 192.0.2.10                       # fresh VPX: default password -> new one
+sh kvm/ns-init.sh --pin 'sha256//...' 192.0.2.10                 # existing VPX: current password, new one optional
+sh kvm/ns-init.sh --first-login --secrets-dir /run/ns-secrets --pin-out /run/ns-secrets/pin 192.0.2.10
+```
+
+| Option | |
+|---|---|
+| `--first-login` | fresh VPX: login with the image's default password + `new_password` (forced change) |
+| `--secrets-dir DIR` | files `default` (or `current`), `new`, `rpc`, one value each; refused if group/others can read them. Without it: masked prompts |
+| `--pin sha256//...` | expected management key; mismatch stops the run. Without it: pinned on first contact and printed |
+| `--pin-out FILE` | write the pin to a file (for the next tools) |
+| `--rpc` | also set the RPC node password (HA: the same on both nodes) |
+| env `WAIT` / `DISABLE_FEATURE` / `DISABLE_MODE` | seconds to wait for 443 (900) / `CH` / `MBF`; empty = leave as is |
+
+Secrets never go on a command line: request bodies are built by `jq` from stdin and piped into `curl`, and the session
+token is passed in a 0600 curl config file in a private temp folder that is removed on exit (also on Ctrl+C).
+Without `--first-login` and without a new password it only does the CH/MBF/save part, e.g. to finish a bootstrap that
+stopped after the password change. Needs `curl`, `jq`, `openssl`.
 
 ## Requirements
 
@@ -11,9 +46,10 @@ ESXi deploy. Validated on NetScaler 14.1-73.49 (Ubuntu host, libvirt, VPX on a L
   network the NSIP is not reachable from outside the host.
 - The Citrix KVM bundle (`NSVPX-KVM-14.1-xx.xx_nc_64.tgz`) unpacked on the host. The script uses its `.qcow2` as a
   read-only base, and each VPX gets its own qcow2 overlay.
-- Windows with PowerShell 7.2+ and HTTPS to the new NSIP, for the NITRO step (PowerCLI is not needed for it).
+- NITRO step on Linux: `curl`, `jq`, `openssl` (on the KVM host or any Linux box with HTTPS to the NSIP). Or Windows
+  with PowerShell 7.2+ (PowerCLI is not needed for it).
 
-## Usage
+## With Windows for the NITRO step
 
 ```sh
 # KVM host, as root: create + first boot (prints the userdata)

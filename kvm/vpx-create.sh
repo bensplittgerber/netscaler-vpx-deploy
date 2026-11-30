@@ -19,6 +19,9 @@
 #   SNIP     SNIP address (same mask)   DNS / NTP  space-separated servers (NTP also enables ntp sync)
 #   HOST     host name (default: <name>)
 #   CPUYIELD YES (default) = the packet engine yields idle CPU to the host; NO = VPX default (spins one vCPU at 100 %)
+#   INIT     1 = after the create run ns-init.sh --first-login (Linux NITRO bootstrap, no Windows), then --cleanup;
+#            SECRETS_DIR = its --secrets-dir (files default, new), else masked prompts
+#   Full deploy in one command:  sudo INIT=1 BASE=... NET=lan sh vpx-create.sh ns01 192.0.2.10 192.0.2.1
 # The VM is created without autostart (virsh autostart <name> to enable).
 set -eu
 IMG=${IMG:-/var/lib/libvirt/images}
@@ -119,6 +122,14 @@ virt-install --connect qemu:///system \
   --noautoconsole
 $V autostart --disable "$NAME" >/dev/null
 $V domiflist "$NAME"
-echo "console: virsh console $NAME (Ctrl+] to leave). NSIP answers after ~1-2 min, then on Windows:"
+if [ "${INIT:-0}" = 1 ]; then
+  # the userdata ISO is removed only after a successful bootstrap (kept for diagnosis otherwise)
+  sh "$(dirname "$0")/ns-init.sh" --first-login ${SECRETS_DIR:+--secrets-dir "$SECRETS_DIR"} "$NSIP" ||
+    { echo "bootstrap failed - ISO kept. Retry: sh $(dirname "$0")/ns-init.sh --first-login $NSIP; then: sudo sh $0 --cleanup $NAME"; exit 1; }
+  exec sh "$0" --cleanup "$NAME"
+fi
+echo "console: virsh console $NAME (Ctrl+] to leave). NSIP answers after ~1-2 min, then on Linux"
+echo "  sh $(dirname "$0")/ns-init.sh --first-login $NSIP"
+echo "or on Windows:"
 echo "  ./vmware/Deploy-NsVpx.ps1 -InitNsroot -FirstLogin -Nsip $NSIP"
 echo "then: sudo sh $0 --cleanup $NAME"

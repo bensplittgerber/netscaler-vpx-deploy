@@ -3,6 +3,21 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+KVM deploy without Windows. Validated on NetScaler 14.1-73.49 (libvirt on Ubuntu).
+
+### Added
+- `kvm/ns-init.sh`: NITRO bootstrap from Linux (POSIX sh, `curl`, `jq`, `openssl`). It does the same steps as
+  `-InitNsroot [-FirstLogin]`: management key pinned on first contact (or checked with `--pin`), forced nsroot change,
+  optional RPC node password, CallHome + MBF off, save.
+  - Secrets come from masked prompts or `--secrets-dir`, never from a command line. Request bodies are built from
+    stdin, and the session token goes to curl in a 0600 config file in a private temp folder.
+  - Without `--first-login` the new password is optional, so a bootstrap that stopped after the password change can
+    be finished.
+- `vpx-create.sh INIT=1` (+ `SECRETS_DIR`): create, bootstrap and ISO cleanup in one command. The ISO is kept if the
+  bootstrap fails.
+
 ## [1.2.0] - 2026-11-30
 
 KVM deployment. Validated on NetScaler 14.1-73.49 (libvirt on Ubuntu, VPX on a Linux bridge).

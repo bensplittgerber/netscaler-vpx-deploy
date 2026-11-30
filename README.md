@@ -7,7 +7,7 @@ run. Secrets are prompted masked and never written to disk, the ISO or a command
 | Hypervisor | Script | Status |
 |---|---|---|
 | VMware ESXi (standalone host, no vCenter) | [`vmware/Deploy-NsVpx.ps1`](vmware/Deploy-NsVpx.ps1) | validated on 14.1 builds 73.46 and 73.49 |
-| KVM (libvirt) | [`kvm/vpx-create.sh`](kvm/vpx-create.sh) + `Deploy-NsVpx.ps1 -InitNsroot -FirstLogin` | validated on 14.1-73.49 |
+| KVM (libvirt) | [`kvm/vpx-create.sh`](kvm/vpx-create.sh) + [`kvm/ns-init.sh`](kvm/ns-init.sh) (Linux only) or `Deploy-NsVpx.ps1 -InitNsroot -FirstLogin` | validated on 14.1-73.49 |
 
 ## VMware ESXi
 
@@ -40,17 +40,15 @@ In short:
 ## KVM
 
 ```sh
-# KVM host, as root: VM + userdata ISO (NSIP, route, host name, SNIP, DNS, NTP, cpuyield)
-sudo BASE=/var/lib/libvirt/images/base/NSVPX-KVM-14.1-xx.xx_nc_64.qcow2 NET=lan \
+# KVM host, Linux only, one command: VM + userdata ISO (NSIP, route, host name, SNIP, DNS, NTP, cpuyield),
+# masked prompts, pinned NITRO, forced nsroot change, CallHome + MBF off, save, userdata ISO removed
+sudo INIT=1 BASE=/var/lib/libvirt/images/base/NSVPX-KVM-14.1-xx.xx_nc_64.qcow2 NET=lan \
      SNIP=192.0.2.11 DNS=192.0.2.53 NTP=192.0.2.123 sh kvm/vpx-create.sh ns01 192.0.2.10 192.0.2.1
 ```
-```powershell
-# Windows: pinned NITRO, forced nsroot change, CallHome + MBF off, save (same code as the ESXi deploy)
-./vmware/Deploy-NsVpx.ps1 -InitNsroot -FirstLogin -Nsip 192.0.2.10 -NoProxy
-```
-```sh
-sudo sh kvm/vpx-create.sh --cleanup ns01      # KVM host: eject + delete the userdata ISO
-```
+
+Without `INIT=1` the NITRO step runs separately: `sh kvm/ns-init.sh --first-login 192.0.2.10` (Linux) or
+`./vmware/Deploy-NsVpx.ps1 -InitNsroot -FirstLogin -Nsip 192.0.2.10` (Windows), then
+`sudo sh kvm/vpx-create.sh --cleanup ns01`.
 
 qcow2 overlay on the read-only base image of the Citrix KVM bundle, virtio disk and NIC(s) on a bridged libvirt
 network, no secrets in the ISO. All settings and notes: [docs/kvm.md](docs/kvm.md). An offline LAS activation does
@@ -72,7 +70,7 @@ ESXi and KVM (14.1-73.49 -> 73.58), see
 - ESXi: Windows, PowerShell 7.2+, VMware PowerCLI, the VPX OVF package on a datastore of the host, HTTPS to the ESXi
   host and to the new NSIP.
 - KVM: libvirt, `virtinst`, `qemu-utils` and `xorriso` on the host, a bridged libvirt network, the Citrix KVM bundle;
-  Windows with PowerShell 7.2+ (no PowerCLI) and HTTPS to the new NSIP for the NITRO step.
+  for the NITRO step `curl`, `jq`, `openssl` (Linux) or PowerShell 7.2+ (Windows, no PowerCLI) and HTTPS to the NSIP.
 
 ## License
 
