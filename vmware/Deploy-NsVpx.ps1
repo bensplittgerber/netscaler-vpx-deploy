@@ -19,7 +19,8 @@
       5. removes the userdata ISO (eject + delete from the datastore) - only after step 4 succeeded. Kept on any
          failure, with -SkipNsroot and with -KeepIso; the run then prints the -Cleanup command.
     -Cleanup: ejects the userdata ISO (or removes the CD drive if the VM is off) and deletes it from the datastore.
-    -InitNsroot: step 4 only, against a running VPX. -ListOvf: lists OVFs on all datastores.
+    -InitNsroot: step 4 only, against a running VPX (-FirstLogin: a fresh VPX that still forces the password change,
+      e.g. deployed on KVM with kvm/vpx-create.sh). -ListOvf: lists OVFs on all datastores.
     -ShowIdentity: prints MAC(s) and BIOS UUID of an existing VM as -MacAddress / -BiosUuid for its rebuild.
     -LasRequest: offline LAS activation request on a running VPX (NITRO), downloaded as <name>_activation_request.tgz.
     -LasActivate: uploads the activation file from Citrix Cloud to /nsconfig/license and applies it (-Reboot: save,
@@ -47,6 +48,8 @@
     ./Deploy-NsVpx.ps1 -EsxHost esx01.example.org -VmName ns01 -Datastore datastore1 -Cleanup
 .EXAMPLE
     ./Deploy-NsVpx.ps1 -InitNsroot -Nsip 192.0.2.10 -NoProxy
+.EXAMPLE
+    ./Deploy-NsVpx.ps1 -InitNsroot -FirstLogin -Nsip 192.0.2.10 -NoProxy
 .EXAMPLE
     ./Deploy-NsVpx.ps1 -EsxHost esx01.example.org -VmName ns01 -ShowIdentity
 .EXAMPLE
@@ -109,6 +112,8 @@ param(
     [Parameter(ParameterSetName = 'Deploy')][string]$BiosUuid,
 
     [Parameter(ParameterSetName = 'Deploy')][switch]$SkipNsroot,           # leave the password change to the first login
+    # -InitNsroot on a fresh VPX: default password + forced change (as the deploy does), instead of current + optional new
+    [Parameter(ParameterSetName = 'InitNsroot')][switch]$FirstLogin,
     [Parameter(ParameterSetName = 'Deploy')][switch]$KeepIso,              # do not remove the userdata ISO after a successful run
     [Parameter(ParameterSetName = 'Deploy')]
     [Parameter(ParameterSetName = 'InitNsroot')][switch]$SetRpcPassword,   # HA: the same RPC password on both nodes
@@ -543,8 +548,9 @@ function Invoke-LasActivate {
 }
 
 if ($InitNsroot) {
-    if ($dryRun) { Write-Host "WhatIf: would log in to https://$Nsip as nsroot and change the password via NITRO." -ForegroundColor Yellow; return }
-    [void](Initialize-Nsroot -Ip $Nsip -Secrets (Read-NsrootSecrets -Existing))
+    if ($dryRun) { Write-Host "WhatIf: would log in to https://$Nsip as nsroot and change the password via NITRO$(if ($FirstLogin) { ' (forced first-login change)' })." -ForegroundColor Yellow; return }
+    $pin = Initialize-Nsroot -Ip $Nsip -Secrets (Read-NsrootSecrets -Existing:(-not $FirstLogin))
+    if ($FirstLogin) { Write-Host "Done. Management key pin for the next NITRO tools: $pin" -ForegroundColor Green }
     return
 }
 if ($LasRequest) {

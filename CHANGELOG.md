@@ -5,9 +5,20 @@ on [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+KVM deployment. Validated on NetScaler 14.1-73.49 (libvirt on Ubuntu, VPX on a Linux bridge).
+
+### Added
+- `kvm/vpx-create.sh`: creates a VPX on a KVM host from the Citrix KVM bundle. It puts a qcow2 overlay on the
+  read-only base, writes a first-boot userdata ISO (NSIP, route, host name, SNIP, DNS, NTP, `cpuyield`) and adds
+  virtio NIC(s) on a bridged libvirt network. It stops on an existing VM or disk, a missing network or an address
+  that already answers. `--cleanup` ejects and deletes the ISO afterwards, the same way as the ESXi `-Cleanup`.
+- `Deploy-NsVpx.ps1 -InitNsroot -FirstLogin`: NITRO step for a fresh VPX that was not deployed by this script (e.g. on
+  KVM). Same as the ESXi deploy: management key pinned on first contact, forced nsroot change with the image's
+  default password, CallHome + MBF off, save.
+- docs/kvm.md.
+
 ### Documentation
-- README: KVM status changed from "planned" to "lab-tested, script not published yet", with the KVM lab results
-  (userdata ISO on KVM, cpuyield, ISO eject).
+- README: KVM section with the commands and requirements.
 - docs/vmware.md "Rebuild with the same identity": an offline LAS activation does not survive an ESXi -> KVM move
   (HMAC mismatch, platform ID 450010 vs 450070), even with the same MACs, SMBIOS UUID/serial and a full system
   backup. Path: new request on the KVM VPX.
