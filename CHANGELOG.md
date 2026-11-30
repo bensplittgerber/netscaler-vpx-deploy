@@ -3,7 +3,7 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.3.0] - 2026-11-30
 
 KVM deploy without Windows. Validated on NetScaler 14.1-73.49 (libvirt on Ubuntu).
 
@@ -79,6 +79,7 @@ Validated on NetScaler 14.1 build 73.46 with E1000 and VMXNET3, 1 and 2 NICs.
 - `docs/vmware.md`: requirements, what the script does, usage, parameters, notes, screenshots, next steps
   (default SSL profile, HTTPS-only management, CA-signed management certificate)
 
+[1.3.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.3.0
 [1.2.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.2.0
 [1.1.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.1.0
 [1.0.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.0.0
