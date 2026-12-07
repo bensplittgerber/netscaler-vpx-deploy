@@ -11,7 +11,8 @@
 #   sh ns-init.sh --first-login --secrets-dir /run/user/1000/ns 192.0.2.10
 #
 # Secrets: masked prompts on the terminal, or files in --secrets-dir (no access for group/others):
-#   default (--first-login) or current, new, rpc (only with --rpc). One value per file.
+#   current (existing VPX), new, rpc (only with --rpc), optional default (--first-login; without it the public factory
+#   default 'nsroot' is used, never prompted). One value per file.
 #   Without --first-login the new password is optional (Enter / no file 'new' = keep it): then only RPC, CH/MBF, save
 #   run - e.g. to finish a bootstrap that stopped after the password change.
 # Never on a command line: request bodies are built by jq from stdin and piped into curl; the session token goes to
@@ -79,8 +80,10 @@ secret() {  # secret <file> <prompt> [confirm]
   printf '%s' "$v"
 }
 if [ $FIRST = 1 ]; then
-  CUR=$(secret default 'nsroot DEFAULT password of the image')
+  # factory default of every VPX image: the public value 'nsroot' - no prompt; a file 'default' overrides it
+  if [ -n "$DIR" ] && [ -s "$DIR/default" ]; then CUR=$(secret default 'nsroot DEFAULT password of the image'); else CUR=nsroot; fi
   NEW=$(secret new 'new nsroot password' confirm)
+  [ "$NEW" != "$CUR" ] || die "the new nsroot password equals the image default"
 else
   # existing VPX: the new password is optional (empty / no file = keep the current one, only CH/MBF/save)
   CUR=$(secret current 'current nsroot password')

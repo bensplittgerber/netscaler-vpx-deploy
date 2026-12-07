@@ -13,7 +13,7 @@ libvirt, VPX on a Linux bridge).
 sudo INIT=1 BASE=/var/lib/libvirt/images/base/NSVPX-KVM-14.1-xx.xx_nc_64.qcow2 NET=lan \
      DNS=192.0.2.53 NTP=192.0.2.123 sh kvm/vpx-create.sh ns01 192.0.2.10 192.0.2.1
 
-# unattended: secrets from files instead of prompts (folder 0700, files 'default' and 'new')
+# unattended: secrets from files instead of prompts (folder 0700, file 'new'; the image default is 'nsroot')
 sudo INIT=1 SECRETS_DIR=/run/ns-secrets BASE=... NET=lan sh kvm/vpx-create.sh ns01 192.0.2.10 192.0.2.1
 ```
 
@@ -28,7 +28,7 @@ sh kvm/ns-init.sh --first-login --secrets-dir /run/ns-secrets --pin-out /run/ns-
 | Option | |
 |---|---|
 | `--first-login` | fresh VPX: login with the image's default password + `new_password` (forced change) |
-| `--secrets-dir DIR` | files `default` (or `current`), `new`, `rpc`, one value each; refused if group/others can read them. Without it: masked prompts |
+| `--secrets-dir DIR` | files `new`, `rpc`, `current` (existing VPX) and optionally `default` (only for an image whose default is not `nsroot`), one value each; refused if group/others can read them. Without it: masked prompts |
 | `--pin sha256//...` | expected management key; mismatch stops the run. Without it: pinned on first contact and printed |
 | `--pin-out FILE` | write the pin to a file (for the next tools) |
 | `--rpc` | also set the RPC node password (HA: the same on both nodes) |

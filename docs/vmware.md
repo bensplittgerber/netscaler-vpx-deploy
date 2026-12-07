@@ -30,9 +30,22 @@ configuration (CLI, GUI or NITRO tooling). The script is standalone: no other fi
    first boot applied it. The ISO is **kept** for diagnosis if anything fails (443 timeout, NITRO error), with
    `-SkipNsroot` (first boot not confirmed) and with `-KeepIso`; the run then prints the `-Cleanup` command.
 
-All passwords are prompted masked at the start (ESXi login, image default nsroot password, new nsroot password
-twice, RPC password with `-SetRpcPassword`), so the run is unattended afterwards. They stay in memory; nothing goes
-into the ISO, a file or a command line.
+All passwords are prompted masked at the start (ESXi login, new nsroot password twice, RPC password with
+`-SetRpcPassword`), so the run is unattended afterwards. They stay in memory; nothing goes into the ISO, a file or a
+command line. The image's default nsroot password is the public factory default `nsroot` and is not asked for
+(`-NsrootDefaultPassword` overrides it for an image that differs).
+
+**Without any prompt** (an orchestrator that reads a vault): pass the credentials as objects. Only what is not given
+is still prompted; an empty value stops the run.
+
+```powershell
+# $esx = [pscredential], the others [securestring], e.g. from Get-Secret (SecretManagement) or an OpenBao / Vault read
+./vmware/Deploy-NsVpx.ps1 ... -EsxCredential $esx -NsrootPassword $new [-RpcPassword $rpc]
+```
+
+Never build them from a literal on the command line (`ConvertTo-SecureString 'x' -AsPlainText` in a script or
+history is a password on a command line). `-InitNsroot` (existing VPX) with `-NsrootPassword` logs in and changes
+nothing; the LAS modes take `-NsrootPassword` as the current password.
 
 ## Usage
 
@@ -109,6 +122,10 @@ configured".
 | `-KeepIso` | off | keep the userdata ISO after a successful run (remove it later with `-Cleanup`) |
 | `-SetRpcPassword` | off | also prompt for an RPC node password (must be the same on both HA nodes) |
 | `-DisableFeature`, `-DisableMode` | `CH`, `MBF` | switched off after boot; `@()` leaves them as they are |
+| `-EsxCredential` | prompted | `[pscredential]` for the ESXi login (unattended runs) |
+| `-NsrootPassword` | prompted | `[securestring]` new nsroot password (unattended runs; must differ from the image default) |
+| `-NsrootDefaultPassword` | `nsroot` | `[securestring]` only for an image whose default differs from the factory default |
+| `-RpcPassword` | none | `[securestring]` RPC node password, implies `-SetRpcPassword` |
 | `-NoProxy` | off | NITRO calls bypass the system proxy |
 | `-WhatIf` | off | dry run: checks + userdata only |
 
@@ -126,6 +143,7 @@ cases where the deploy kept it),
 | `-OutDir` | `.` | `-LasRequest`: where the request `.tgz` goes |
 | `-ActivationFile` | - | `-LasActivate`: the activation file from Citrix Cloud |
 | `-Reboot` | off | `-LasActivate`: save the config, warm reboot, show the licensing mode afterwards |
+| `-NsrootPassword` | prompted | `[securestring]` current nsroot password (unattended runs) |
 | `-NoProxy`, `-WhatIf` | off | as above |
 
 ## Offline LAS activation (Fixed Capacity / Fixed Bandwidth subscription)

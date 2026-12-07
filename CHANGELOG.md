@@ -3,6 +3,20 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `Deploy-NsVpx.ps1`: unattended credentials. `-EsxCredential` (`[pscredential]`), `-NsrootPassword` and
+  `-RpcPassword` (`[securestring]`) replace the matching prompts, e.g. for an orchestrator that reads a vault.
+  Whatever is not given is prompted as before. An empty value, or a new nsroot password equal to the image default,
+  stops the run before the VM is created. `-NsrootPassword` is the current password for `-InitNsroot` (existing VPX:
+  login only, no change) and the LAS modes.
+
+### Changed
+- The image's default nsroot password is no longer prompted: it is the public factory default `nsroot` of every
+  VPX image (`Deploy-NsVpx.ps1` deploy and `-InitNsroot -FirstLogin`, `kvm/ns-init.sh --first-login`).
+  `-NsrootDefaultPassword` / a `default` file in `--secrets-dir` still override it for an image that differs.
+
 ## [1.3.0] - 2026-11-30
 
 KVM deploy without Windows. Validated on NetScaler 14.1-73.49 (libvirt on Ubuntu).

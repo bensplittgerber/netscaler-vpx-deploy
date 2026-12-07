@@ -29,9 +29,12 @@
     MAC on 0/1, the same BIOS UUID and a restored full system backup (docs/vmware.md, "Rebuild with the same
     identity").
 
-    Prompts (masked, all at the start so the run is unattended): ESXi login; nsroot default password of the image,
-    new nsroot password (twice); RPC password with -SetRpcPassword. Passwords stay in memory (SecureString, plain only
-    inside the NITRO request body): nothing in the ISO, on disk or on a command line.
+    Prompts (masked, all at the start so the run is unattended): ESXi login; new nsroot password (twice); RPC password
+    with -SetRpcPassword. The image's default nsroot password is the public factory default 'nsroot' (override with
+    -NsrootDefaultPassword). Passwords stay in memory (SecureString, plain only inside the NITRO request body):
+    nothing in the ISO, on disk or on a command line.
+    Fully unattended (orchestrator reading a vault): pass -EsxCredential, -NsrootPassword (and -RpcPassword) as
+    objects; only what is not given is prompted.
     ESXi host certificate: PowerCLI cannot pin, so it runs with InvalidCertificateAction Ignore (this session only).
     With -EsxPinnedPublicKey the host's key is compared right before connecting and a mismatch stops the run.
 
@@ -137,7 +140,27 @@ param(
     # -LasActivate: the activation file from Citrix Cloud (NS_<id or host name>_activation.blob.tgz)
     [Parameter(ParameterSetName = 'LasActivate', Mandatory)][string]$ActivationFile,
     # -LasActivate: save the config, warm reboot (the licensing mode changes only after a reboot), show the result
-    [Parameter(ParameterSetName = 'LasActivate')][switch]$Reboot
+    [Parameter(ParameterSetName = 'LasActivate')][switch]$Reboot,
+
+    # Unattended runs (orchestrator, vault): credentials as objects, never as plain strings. Each one that is not given
+    # is prompted as before.
+    #   -EsxCredential          ESXi login
+    #   -NsrootDefaultPassword  the image's default nsroot password (deploy, -InitNsroot -FirstLogin); not given: the
+    #                           public factory default 'nsroot', never prompted
+    #   -NsrootPassword         deploy / -FirstLogin: the NEW password; -InitNsroot (existing), LAS modes: the current one
+    #   -RpcPassword            RPC node password (implies -SetRpcPassword)
+    [Parameter(ParameterSetName = 'List')]
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'Cleanup')]
+    [Parameter(ParameterSetName = 'Identity')][pscredential]$EsxCredential,
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'InitNsroot')][securestring]$NsrootDefaultPassword,
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'InitNsroot')]
+    [Parameter(ParameterSetName = 'LasRequest')]
+    [Parameter(ParameterSetName = 'LasActivate')][securestring]$NsrootPassword,
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'InitNsroot')][securestring]$RpcPassword
 )
 $ErrorActionPreference = 'Stop'
 # -WhatIf = dry run of the whole deployment (shows the userdata), not passed down to PowerCLI / PSDrive cmdlets
@@ -333,16 +356,34 @@ function Read-Secret([string]$Prompt, [switch]$Confirm, [switch]$AllowEmpty) {
     }
 }
 
+function Assert-Secret([string]$Name, [securestring]$Value) {
+    if ($null -ne $Value -and $Value.Length -eq 0) { throw "-$Name is empty." }
+}
+
 function Read-NsrootSecrets([switch]$Existing) {
+    # given as parameters (unattended) or prompted; an empty given value stops the run instead of prompting
+    'NsrootDefaultPassword', 'NsrootPassword', 'RpcPassword' | ForEach-Object { Assert-Secret $_ (Get-Variable $_ -ValueOnly) }
     $s = @{ Existing = $Existing.IsPresent }
     if ($Existing) {
-        $s.Current = Read-Secret 'current nsroot password'
-        $s.New     = Read-Secret 'new nsroot password (Enter = keep the current one)' -Confirm -AllowEmpty
+        if ($NsrootPassword) {
+            # unattended: log in with the current password, no change
+            $s.Current = $NsrootPassword
+            $s.New     = $null
+        } else {
+            $s.Current = Read-Secret 'current nsroot password'
+            $s.New     = Read-Secret 'new nsroot password (Enter = keep the current one)' -Confirm -AllowEmpty
+        }
     } else {
-        $s.Current = Read-Secret 'nsroot DEFAULT password of the image'
-        $s.New     = Read-Secret 'new nsroot password' -Confirm
+        # the factory default of every VPX image is the public value 'nsroot' (forced change at the first login) - not a
+        # secret, so no prompt; -NsrootDefaultPassword overrides it for an image that differs
+        $s.Current = if ($NsrootDefaultPassword) { $NsrootDefaultPassword } else { ConvertTo-SecureString 'nsroot' -AsPlainText -Force }
+        $s.New     = if ($NsrootPassword) { $NsrootPassword } else { Read-Secret 'new nsroot password' -Confirm }
+        if ([Net.NetworkCredential]::new('', $s.Current).Password -ceq [Net.NetworkCredential]::new('', $s.New).Password) {
+            throw 'The new nsroot password equals the image default - the forced first-login change needs a different one.'
+        }
     }
-    if ($SetRpcPassword) { $s.Rpc = Read-Secret 'RPC node password (the SAME on both HA nodes)' -Confirm }
+    if ($RpcPassword) { $s.Rpc = $RpcPassword }
+    elseif ($SetRpcPassword) { $s.Rpc = Read-Secret 'RPC node password (the SAME on both HA nodes)' -Confirm }
     $s
 }
 
@@ -462,7 +503,7 @@ function Open-NsSession([string]$Ip) {
     }
     # Password stays in memory (SecureString) for the login after -Reboot
     $s = @{ Base = "https://$Ip/nitro/v1/config"; Client = [NsVpxDeploy.Pin]::NewClient($pin, $NoProxy.IsPresent); Cookie = $null
-            Password = (Read-Secret 'nsroot password') }
+            Password = $(if ($NsrootPassword) { Assert-Secret 'NsrootPassword' $NsrootPassword; $NsrootPassword } else { Read-Secret 'nsroot password' }) }
     Connect-NsNitro $s $s.Password
     $s
 }
@@ -579,7 +620,7 @@ if ($EsxPinnedPublicKey) {
 } else {
     Write-Warning "ESXi $EsxHost certificate not checked - pass -EsxPinnedPublicKey (docs/vmware.md)."
 }
-$cred = Get-Credential root -Message "ESXi $EsxHost"
+$cred = if ($EsxCredential) { $EsxCredential } else { Get-Credential root -Message "ESXi $EsxHost" }
 $null = Connect-VIServer $EsxHost -Credential $cred
 $isoName = "$VmName-userdata.iso"
 

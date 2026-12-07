@@ -20,7 +20,7 @@
 #   HOST     host name (default: <name>)
 #   CPUYIELD YES (default) = the packet engine yields idle CPU to the host; NO = VPX default (spins one vCPU at 100 %)
 #   INIT     1 = after the create run ns-init.sh --first-login (Linux NITRO bootstrap, no Windows), then --cleanup;
-#            SECRETS_DIR = its --secrets-dir (files default, new), else masked prompts
+#            SECRETS_DIR = its --secrets-dir (file new; image default nsroot), else masked prompts
 #   Full deploy in one command:  sudo INIT=1 BASE=... NET=lan sh vpx-create.sh ns01 192.0.2.10 192.0.2.1
 # The VM is created without autostart (virsh autostart <name> to enable).
 set -eu
