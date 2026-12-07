@@ -3,7 +3,10 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-07
+
+Unattended ESXi deploy: no password prompt when an orchestrator passes the credentials. Covered by offline checks of
+the credential handling and the netscaler-nitro pass-through; the next lab deploy validates it end to end.
 
 ### Added
 - `Deploy-NsVpx.ps1`: unattended credentials. `-EsxCredential` (`[pscredential]`), `-NsrootPassword` and
@@ -93,6 +96,7 @@ Validated on NetScaler 14.1 build 73.46 with E1000 and VMXNET3, 1 and 2 NICs.
 - `docs/vmware.md`: requirements, what the script does, usage, parameters, notes, screenshots, next steps
   (default SSL profile, HTTPS-only management, CA-signed management certificate)
 
+[1.4.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.4.0
 [1.3.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.3.0
 [1.2.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.2.0
 [1.1.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.1.0
