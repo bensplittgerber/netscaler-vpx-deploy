@@ -194,23 +194,49 @@ if (-not $HostName) { $HostName = $VmName }
 # --- minimal NITRO client, always pinned -----------------------------------------------------------------------------
 # The TLS callback runs on .NET worker threads, where PowerShell script blocks cannot run -> small C# validator.
 # Own type name, so it does not clash with other NITRO tooling loaded in the same session.
-if (-not ('NsVpxDeploy.Pin' -as [type])) {
+if (-not ('NsVpxDeploy.Tls' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Net.Http;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 namespace NsVpxDeploy {
-    public static class Pin {
-        public static string Spki(X509Certificate2 cert) {
+    public static class Tls {
+        public static string Spki(X509Certificate cert) {
+            using (var c2 = new X509Certificate2(cert))
             using (var sha = SHA256.Create())
-                return "sha256//" + Convert.ToBase64String(sha.ComputeHash(cert.PublicKey.ExportSubjectPublicKeyInfo()));
+                return "sha256//" + Convert.ToBase64String(sha.ComputeHash(c2.PublicKey.ExportSubjectPublicKeyInfo()));
+        }
+        // Linux: .NET allows only forward-secret suites by default, but a fresh VPX's management HTTPS offers only RSA
+        // key exchange (AES-GCM / AES-CBC). Add the two RSA AEAD suites (Windows SChannel accepts them by default).
+        // null = OS default (Windows, macOS).
+        public static CipherSuitesPolicy Policy() {
+            if (!OperatingSystem.IsLinux()) return null;
+            return new CipherSuitesPolicy(new[] {
+                TlsCipherSuite.TLS_AES_256_GCM_SHA384, TlsCipherSuite.TLS_AES_128_GCM_SHA256,
+                TlsCipherSuite.TLS_CHACHA20_POLY1305_SHA256,
+                TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+                TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+                TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+                TlsCipherSuite.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+                TlsCipherSuite.TLS_RSA_WITH_AES_256_GCM_SHA384, TlsCipherSuite.TLS_RSA_WITH_AES_128_GCM_SHA256 });
+        }
+        // 'sha256//<base64 SPKI hash>' of the presented certificate key (curl --pinnedpubkey format), read WITHOUT trusting it
+        public static string KeyPin(string host, int port) {
+            using (var tcp = new TcpClient(host, port))
+            using (var ssl = new SslStream(tcp.GetStream(), false)) {
+                ssl.AuthenticateAsClient(new SslClientAuthenticationOptions {
+                    TargetHost = host, CipherSuitesPolicy = Policy(),
+                    RemoteCertificateValidationCallback = (s, c, ch, e) => true });
+                return Spki(ssl.RemoteCertificate);
+            }
         }
         public static HttpClient NewClient(string pin, bool noProxy) {
-            var h = new HttpClientHandler();
-            h.UseProxy = !noProxy;
-            h.UseCookies = false;
-            h.ServerCertificateCustomValidationCallback = (msg, cert, chain, errors) =>
+            var h = new SocketsHttpHandler { UseProxy = !noProxy, UseCookies = false };
+            h.SslOptions.CipherSuitesPolicy = Policy();
+            h.SslOptions.RemoteCertificateValidationCallback = (s, cert, chain, errors) =>
                 cert != null && string.Equals(Spki(cert), pin, StringComparison.Ordinal);
             return new HttpClient(h) { Timeout = TimeSpan.FromSeconds(120) };
         }
@@ -219,16 +245,7 @@ namespace NsVpxDeploy {
 '@
 }
 
-function Get-KeyPin([string]$Server, [int]$Port = 443) {
-    # 'sha256//<base64 SPKI hash>' of the presented certificate key (curl --pinnedpubkey format), read WITHOUT trusting it
-    $tcp = [System.Net.Sockets.TcpClient]::new($Server, $Port)
-    try {
-        $ssl = [System.Net.Security.SslStream]::new($tcp.GetStream(), $false, { $true })
-        $ssl.AuthenticateAsClient($Server)
-        [NsVpxDeploy.Pin]::Spki([System.Security.Cryptography.X509Certificates.X509Certificate2]::new($ssl.RemoteCertificate))
-    }
-    finally { $tcp.Dispose() }
-}
+function Get-KeyPin([string]$Server, [int]$Port = 443) { [NsVpxDeploy.Tls]::KeyPin($Server, $Port) }
 
 function Invoke-NsNitro([hashtable]$Session, [string]$Method, [string]$Resource, [string]$Query, $Body) {
     # one NITRO call over the pinned client; TLS/connection errors throw, NITRO errors come back in ErrorCode/Message
@@ -501,7 +518,7 @@ function Initialize-Nsroot([string]$Ip, [hashtable]$Secrets) {
     }
     Write-Host "management certificate pin (first contact): $pin" -ForegroundColor Cyan
 
-    $s = @{ Base = "https://$Ip/nitro/v1/config"; Client = [NsVpxDeploy.Pin]::NewClient($pin, $NoProxy.IsPresent); Cookie = $null }
+    $s = @{ Base = "https://$Ip/nitro/v1/config"; Client = [NsVpxDeploy.Tls]::NewClient($pin, $NoProxy.IsPresent); Cookie = $null }
     try {
         $pw = $Secrets.Current
         if ($Secrets.New -and $Secrets.Existing) {
@@ -602,7 +619,7 @@ function Open-NsSession([string]$Ip) {
         Write-Warning "management certificate of $Ip not checked - pinned on first contact: $pin (pass -NsPinnedPublicKey)."
     }
     # Password stays in memory (SecureString) for the login after -Reboot
-    $s = @{ Base = "https://$Ip/nitro/v1/config"; Client = [NsVpxDeploy.Pin]::NewClient($pin, $NoProxy.IsPresent); Cookie = $null
+    $s = @{ Base = "https://$Ip/nitro/v1/config"; Client = [NsVpxDeploy.Tls]::NewClient($pin, $NoProxy.IsPresent); Cookie = $null
             Password = $(if ($NsrootPassword) { Assert-Secret 'NsrootPassword' $NsrootPassword; $NsrootPassword } else { Read-Secret 'nsroot password' }) }
     Connect-NsNitro $s $s.Password
     $s
