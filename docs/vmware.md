@@ -8,10 +8,14 @@ configuration (CLI, GUI or NITRO tooling). The script is standalone: no other fi
 
 - PowerShell 7.2+ on Windows or Linux. The userdata ISO is built with the Windows IMAPI2 API on Windows and with
   `xorriso`, `genisoimage` or `mkisofs` elsewhere; a runner without any of them takes a pre-built ISO (`-UserdataIso`,
-  see below). Linux runner: the ISO build is tested on Ubuntu 26.04 with `xorriso` (same userdata SHA-256 as
-  on Windows), the `-UserdataIso` check offline; the PowerCLI part of a full
-  deploy from Linux is not tested yet.
+  see below). Linux runner: a full deploy is validated from Ubuntu 26.04 (pwsh 7.7, PowerCLI 13.5.2, `xorriso`)
+  to ESXi 8.0.3 with 14.1-73.58; the userdata SHA-256 is the same as on Windows for the same values.
 - VMware PowerCLI, once per user: `Install-Module VCF.PowerCLI -Scope CurrentUser` (older name: `VMware.PowerCLI`).
+  The script only loads `VMware.VimAutomation.Core`; installing just that module works too. All PowerCLI modules must
+  come from the same build: `-RequiredVersion` needs the full four-part number (e.g. `13.5.2.25952617`) and pins only
+  the named module, its dependencies come in at the newest build -> `Could not load file or assembly 'VMware.Vim'`.
+- Linux: a fresh VPX's management HTTPS offers only RSA key exchange, which .NET on Linux refuses by default. The
+  script allows the two RSA AES-GCM suites for its own NetScaler / ESXi connections (nothing system-wide).
 - The VPX OVF package for ESX (`NSVPX-ESX-<build>_nc_64.ovf` + `.mf` + disk) unpacked on a datastore of the host.
 - HTTPS/443 from this machine to the new NSIP, and the ESXi host's HTTPS API.
 - An ESXi account that may create VMs (prompted; root on a lab host).

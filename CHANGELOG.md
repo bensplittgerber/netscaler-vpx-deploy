@@ -8,16 +8,25 @@ on [SemVer](https://semver.org/).
 ### Added
 - `Deploy-NsVpx.ps1` on Linux: the userdata ISO is built with `xorriso` / `genisoimage` / `mkisofs` when not on
   Windows (Windows keeps IMAPI2); the run checks for a tool before the ESXi login. Local work paths are OS-neutral.
-  ISO build tested on Ubuntu 26.04 (pwsh + `xorriso`): same userdata SHA-256 as on Windows for the same values;
-  a full deploy from a Linux runner (PowerCLI datastore copy, `Import-VApp`) is not validated yet.
+  Validated from a Linux runner (Ubuntu 26.04, pwsh 7.7, PowerCLI 13.5.2, `xorriso`) against ESXi 8.0.3 with
+  14.1-73.58: datastore copy, `Import-VApp`, ISO, first boot with the LF-only userdata, NITRO first login (with the
+  TLS fix below). Same userdata SHA-256 as on Windows for the same values.
 - `-NewUserdataIso <file>`: builds only the userdata ISO + `<file>.sha256` (SHA-256 of the userdata text and of the
   ISO) from the userdata parameters, without ESXi or secrets. `-UserdataIso <file>`: the deploy takes that ISO instead
   of building one and stops before the ESXi login unless both hashes match this run's userdata - for runners without
   an ISO tool. The ISO does not depend on the firmware build.
 
+### Fixed
+- Linux runner: the first NITRO contact with a fresh VPX failed in the TLS handshake (`AuthenticateAsClient`). A
+  fresh VPX's management HTTPS offers only RSA key exchange (AES-GCM / AES-CBC, no ECDHE, no TLS 1.3), and .NET on
+  Linux allows only forward-secret suites by default; Windows SChannel accepts RSA key exchange. On Linux the
+  connections to the NetScaler and the ESXi key check now add `TLS_RSA_WITH_AES_256/128_GCM_*` to the default
+  suites (own `CipherSuitesPolicy`, this process only). Windows and macOS keep the OS default. The NITRO client uses
+  `SocketsHttpHandler`; the helper type is now `NsVpxDeploy.Tls`.
+
 ### Changed
 - The userdata text now has LF line endings only (before: CRLF from the script file mixed with LF). Same lines, same
-  content; the next lab deploy confirms the first boot reads it.
+  content; the first boot reads it (validated 14.1-73.58).
 - docs/vmware.md: the NITRO upload of `las_key_pair` (`644`) is accepted by the apply (validated 14.1-73.58).
 - docs/vmware.md "Rebuild with the same identity": a full system backup is no longer required for an offline LAS
   activation. Validated on 14.1-73.58: a new VM with the same MAC on 0/1 and BIOS UUID (`-BiosUuid`, even on another
