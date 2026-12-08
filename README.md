@@ -6,7 +6,7 @@ run. Secrets are prompted masked and never written to disk, the ISO or a command
 
 | Hypervisor | Script | Status |
 |---|---|---|
-| VMware ESXi (standalone host, no vCenter) | [`vmware/Deploy-NsVpx.ps1`](vmware/Deploy-NsVpx.ps1) | validated on 14.1 builds 73.46 and 73.49 |
+| VMware ESXi (standalone host, no vCenter) | [`vmware/Deploy-NsVpx.ps1`](vmware/Deploy-NsVpx.ps1) | validated on 14.1 builds 73.46 and 73.49; Linux runner full deploy validated on 14.1-73.58 |
 | KVM (libvirt) | [`kvm/vpx-create.sh`](kvm/vpx-create.sh) + [`kvm/ns-init.sh`](kvm/ns-init.sh) (Linux only) or `Deploy-NsVpx.ps1 -InitNsroot -FirstLogin` | validated on 14.1-73.49 |
 
 ## VMware ESXi
@@ -71,6 +71,12 @@ ESXi and KVM (14.1-73.49 -> 73.58), see
   host and to the new NSIP.
 - KVM: libvirt, `virtinst`, `qemu-utils` and `xorriso` on the host, a bridged libvirt network, the Citrix KVM bundle;
   for the NITRO step `curl`, `jq`, `openssl` (Linux) or PowerShell 7.2+ (Windows, no PowerCLI) and HTTPS to the NSIP.
+
+## External orchestration
+
+The VMware deploy path remains a standalone PowerShell 7 / PowerCLI tool, with the KVM path using its own native Linux tooling. A full Linux-runner ESXi deployment was validated on 2026-12-08 (Ubuntu 26.04, PowerCLI 13.5.2, ESXi 8.0.3, VPX 14.1-73.58); see [VMware details](docs/vmware.md) and [validation commit](https://github.com/bensplittgerber/netscaler-vpx-deploy/commit/725a5972b7e2eb10d3522038d72a9fd9e3c445a5). This does not establish vCenter or complete downstream site orchestration compatibility.
+
+External CI, Ansible, Terraform orchestration or an MCP may consume the existing documented interfaces; none is a required dependency. Preserve the userdata/hash checks, no-secrets ISO, credential objects, management TLS trust/pinning and cleanup behavior. Optional structured adapter/results and isolated runner integration are future evaluation, not implemented features. Do not expose arbitrary command execution or weaken the existing trust model. Keep VMware and KVM engines independently usable.
 
 ## License
 
