@@ -3,7 +3,11 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-09
+
+ESXi deploy from a Linux runner, and a pre-built userdata ISO for runners without an ISO tool. Validated end to end
+from Ubuntu 26.04 (PowerShell 7.7, PowerCLI 13.5.2, `xorriso`) against ESXi 8.0.3 with 14.1-73.58; Windows runs
+unchanged.
 
 ### Added
 - `Deploy-NsVpx.ps1` on Linux: the userdata ISO is built with `xorriso` / `genisoimage` / `mkisofs` when not on
@@ -127,6 +131,7 @@ Validated on NetScaler 14.1 build 73.46 with E1000 and VMXNET3, 1 and 2 NICs.
 - `docs/vmware.md`: requirements, what the script does, usage, parameters, notes, screenshots, next steps
   (default SSL profile, HTTPS-only management, CA-signed management certificate)
 
+[1.5.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.5.0
 [1.4.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.4.0
 [1.3.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.3.0
 [1.2.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.2.0
