@@ -171,8 +171,8 @@ documented by NetScaler in this form and may change with later builds:
   expiry of 7 days for the request.
 - The **activation file** is signed by Citrix and names the identifier, the products and the validity.
 - It applies only on the VPX that created the request. Anywhere else: `License blob is invalid: blob not
-  applicable for this LPEID`. A key pair copied from another VM is not accepted (the VPX creates a new one) - keep
-  the VM itself, or rebuild it as described below.
+  applicable for this LPEID`. A key pair copied from a VM with a different identity is not accepted (the VPX
+  creates a new one) - keep the VM itself, or rebuild it with the same identity as described below.
 - `apply ns laslicense` without `-fixedBandwidth` fails with `Failed to parse las license file`.
 - `show ns laslicense` is ACTIVE right after the import; the licensing mode (`show ns license`) switches to
   "LAS (Fixed Bandwidth)" after a reboot.
@@ -180,18 +180,22 @@ documented by NetScaler in this form and may change with later builds:
 
 ## Rebuild with the same identity (keeps an offline LAS license)
 
-A rebuilt VPX keeps an offline LAS activation only if the new VM has the old VM's identity and gets its files back.
-Results on a standalone host (same builds as above):
+A rebuilt VPX keeps an offline LAS activation only if the new VM has the old VM's identity and gets its license
+files back. Results on standalone hosts (builds as above, the license-files-only row on 14.1-73.58):
 
 | Same MAC on 0/1 | Same BIOS UUID | Restored | Result |
 |---|---|---|---|
-| yes | no | `las_key_pair` only | not accepted, the activation does not apply |
-| yes | no | full system backup | not accepted, the activation does not apply |
+| yes | no | `las_key_pair` only | not accepted (`HMAC mismatch`), the activation does not apply |
+| yes | no | full system backup | not accepted (`HMAC mismatch`), the activation does not apply |
 | yes | yes (same VM name / folder) | full system backup | activation applies, LAS (Fixed Bandwidth) after the reboot |
 | yes | yes (`-BiosUuid`, other VM name / folder) | full system backup | activation applies, LAS (Fixed Bandwidth) after the reboot |
+| yes | yes (`-BiosUuid`, new VM on **another ESXi host**) | **`las_key_pair/` + activation file only** | **activation applies**, LAS (Fixed Bandwidth) after the warm reboot - no backup, no old config |
 | yes (KVM, same NIC order) | yes (KVM SMBIOS UUID + serial, also with the VMware manufacturer / product strings) | full system backup | **not accepted**: ESXi -> KVM move, see below |
 
-Otherwise create a new request on the rebuilt VPX and activate it in Citrix Cloud.
+So the identity (MAC 0/1 + BIOS UUID) plus the key pair is what counts: `las_key_pair/device_hmac` protects the key
+pair with a secret that follows the VM identity. A full system backup is **not** needed for the license; restore one
+only if you also want the old configuration. Without the old key pair, create a new request on the rebuilt VPX and
+activate it in Citrix Cloud.
 
 **Moving to another hypervisor** does not keep the activation. This was tested ESXi -> KVM on the same build: same
 MACs, SMBIOS UUID and serial (and in a second run the VMware manufacturer / product strings), full system backup and
@@ -202,20 +206,36 @@ backup on the new VPX, create a new request there (`-LasRequest`), activate it i
 Keeping the same MAC on 0/1 still helps, because the VPX then keeps the same deployment entry in Citrix Cloud.
 Rollback works: the original VM, powered on again, still has its active license.
 
-1. Before removing the old VM: read its identity, and take a **full** system backup after the activation (`create
-   system backup <name> -level full`, then copy it off the VPX - it contains private keys, treat it like a PFX).
+1. After the activation (once per activation, before removing the old VM): read its identity and copy its license
+   folder off the VPX. `las_key_pair/` holds the activation private key - treat the copy like a PFX.
    ```powershell
    ./vmware/Deploy-NsVpx.ps1 -EsxHost esx01.example.org -VmName ns01 -ShowIdentity
+   scp -r nsroot@192.0.2.10:/nsconfig/license ./ns01-license      # las_key_pair/ + NS_<id>_activation.blob.tgz
    ```
-2. Remove the old VM, deploy the new one with the printed `-MacAddress` / `-BiosUuid` (and the same `-NicCount`).
-   A new VM with the same name in the same folder usually gets the same BIOS UUID anyway; `-BiosUuid` makes it
-   explicit and also works for another VM name (validated). The VPX reads it as `smbios.system.uuid` (byte-swapped
-   first three fields).
-3. Copy the backup to `/var/ns_sys_backup/`, `add system backup <file>`, `restore system backup <file>`, then a
-   **warm reboot from the CLI**. Do not power the VM off right after the restore: in the lab that left the VPX
+2. Remove the old VM (or power it off for good), deploy the new one with the printed `-MacAddress` / `-BiosUuid`
+   (and the same `-NicCount`). A new VM with the same name in the same folder usually gets the same BIOS UUID anyway;
+   `-BiosUuid` makes it explicit and also works for another VM name or another ESXi host (validated). The VPX reads it
+   as `smbios.system.uuid` (byte-swapped first three fields).
+3. Put the key pair and the activation file back, apply, then a **warm reboot from the CLI** (`reboot -warm` asks for
+   confirmation: run it in an interactive session):
+   ```
+   scp -r ./ns01-license nsroot@192.0.2.10:/var/tmp/lic                       # from the admin host
+   shell "cd /nsconfig/license && [ -d las_key_pair ] && mv las_key_pair las_key_pair.generated; true"
+   shell "cp -Rp /var/tmp/lic/las_key_pair /var/tmp/lic/NS_ns01_activation.blob.tgz /nsconfig/license/ && chmod 700 /nsconfig/license/las_key_pair && chmod 600 /nsconfig/license/las_key_pair/*"
+   apply ns laslicense -fileName NS_ns01_activation.blob.tgz -fileLocation /nsconfig/license -fixedBandwidth
+   save ns config
+   reboot -warm
+   ```
+   The apply recreates the other license state files (`.laslicinfo`, `las_cert.pem`, `offline_*`, `.platformid`)
+   itself. Expect `License Token is valid for: <n> days` and no `HMAC mismatch` in `/var/log/ns.log`; afterwards
+   `show ns license` shows "LAS (Fixed Bandwidth)". Remove `/var/tmp/lic` afterwards.
+   NITRO alternative: `add system file` (resource `systemfile`) creates `/nsconfig/license/las_key_pair` too, but
+   writes the files as `644` (the VPX's own key pair is `600`) and cannot change that; the ssh route above is the
+   validated one.
+4. Optional, only if the old configuration is wanted as well: a full system backup taken earlier (`create system
+   backup <name> -level full`), copied to `/var/ns_sys_backup/`, `add system backup <file>`, `restore system backup
+   <file>`, warm reboot from the CLI. Do not power the VM off right after a restore: in the lab that left the VPX
    unconfigured (factory IP) at the next boot.
-4. Apply the activation file again (`-LasActivate -Reboot`) unless the restored backup already contains it, and check
-   `show ns laslicense` / `show ns license`.
 
 Two VMs with the same MAC or BIOS UUID must never run at the same time; the deploy refuses a MAC or BIOS UUID that
 another registered VM still has.

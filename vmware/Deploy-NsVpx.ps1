@@ -26,8 +26,8 @@
     -LasActivate: uploads the activation file from Citrix Cloud to /nsconfig/license and applies it (-Reboot: save,
       warm reboot, show the licensing mode).
     An offline LAS activation only works on the VPX that created the request. A rebuild keeps it only with the same
-    MAC on 0/1, the same BIOS UUID and a restored full system backup (docs/vmware.md, "Rebuild with the same
-    identity").
+    MAC on 0/1, the same BIOS UUID and the old /nsconfig/license/las_key_pair/ restored - no full backup needed
+    (docs/vmware.md, "Rebuild with the same identity").
 
     Prompts (masked, all at the start so the run is unattended): ESXi login; new nsroot password (twice); RPC password
     with -SetRpcPassword. The image's default nsroot password is the public factory default 'nsroot' (override with
@@ -560,7 +560,7 @@ function Invoke-LasActivate {
             -Body @{ nslaslicense = @{ filename = $name; filelocation = '/nsconfig/license'; fixedbandwidth = $true } }
         if ($a.ErrorCode -ne 0 -and $a.Message -match 'LPEID') {
             Write-Host ('The activation does not fit this VPX: it belongs to the VPX that created the request ' +
-                '(other VPX, or a rebuild without the same MAC + BIOS UUID + full backup). Create a new request (-LasRequest).') -ForegroundColor Yellow
+                '(other VPX, or a rebuild without the same MAC + BIOS UUID + the old las_key_pair). Create a new request (-LasRequest).') -ForegroundColor Yellow
         }
         Write-Step "apply ns laslicense -fileName $name -fileLocation /nsconfig/license -fixedBandwidth" $a
         [void](Show-LasStatus $s)
