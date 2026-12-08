@@ -3,6 +3,15 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- docs/vmware.md "Rebuild with the same identity": a full system backup is no longer required for an offline LAS
+  activation. Validated on 14.1-73.58: a new VM with the same MAC on 0/1 and BIOS UUID (`-BiosUuid`, even on another
+  ESXi host) gets the activation back from the old `/nsconfig/license/las_key_pair/` + the activation file, `apply ns
+  laslicense -fixedBandwidth` and a warm reboot. New step-by-step (ssh), the full backup is now optional (old config
+  only). Note on the NITRO upload route (`644` file mode). Help text and the LPEID hint of `Deploy-NsVpx.ps1` match.
+
 ## [1.4.0] - 2026-12-07
 
 Unattended ESXi deploy: no password prompt when an orchestrator passes the credentials. Covered by offline checks of
