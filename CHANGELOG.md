@@ -5,7 +5,19 @@ on [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `Deploy-NsVpx.ps1` on Linux: the userdata ISO is built with `xorriso` / `genisoimage` / `mkisofs` when not on
+  Windows (Windows keeps IMAPI2); the run checks for a tool before the ESXi login. Local work paths are OS-neutral.
+  Tested offline; a full deploy from a Linux runner (PowerCLI datastore copy, `Import-VApp`) is not validated yet.
+- `-NewUserdataIso <file>`: builds only the userdata ISO + `<file>.sha256` (SHA-256 of the userdata text and of the
+  ISO) from the userdata parameters, without ESXi or secrets. `-UserdataIso <file>`: the deploy takes that ISO instead
+  of building one and stops before the ESXi login unless both hashes match this run's userdata - for runners without
+  an ISO tool. The ISO does not depend on the firmware build.
+
 ### Changed
+- The userdata text now has LF line endings only (before: CRLF from the script file mixed with LF). Same lines, same
+  content; the next lab deploy confirms the first boot reads it.
+- docs/vmware.md: the NITRO upload of `las_key_pair` (`644`) is accepted by the apply (validated 14.1-73.58).
 - docs/vmware.md "Rebuild with the same identity": a full system backup is no longer required for an offline LAS
   activation. Validated on 14.1-73.58: a new VM with the same MAC on 0/1 and BIOS UUID (`-BiosUuid`, even on another
   ESXi host) gets the activation back from the old `/nsconfig/license/las_key_pair/` + the activation file, `apply ns

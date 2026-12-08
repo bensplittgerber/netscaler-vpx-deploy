@@ -67,7 +67,7 @@ ESXi and KVM (14.1-73.49 -> 73.58), see
 
 ## Requirements
 
-- ESXi: Windows, PowerShell 7.2+, VMware PowerCLI, the VPX OVF package on a datastore of the host, HTTPS to the ESXi
+- ESXi: PowerShell 7.2+ on Windows or Linux (Linux: `xorriso` / `genisoimage`, or a pre-built userdata ISO), VMware PowerCLI, the VPX OVF package on a datastore of the host, HTTPS to the ESXi
   host and to the new NSIP.
 - KVM: libvirt, `virtinst`, `qemu-utils` and `xorriso` on the host, a bridged libvirt network, the Citrix KVM bundle;
   for the NITRO step `curl`, `jq`, `openssl` (Linux) or PowerShell 7.2+ (Windows, no PowerCLI) and HTTPS to the NSIP.

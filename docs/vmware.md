@@ -6,8 +6,10 @@ configuration (CLI, GUI or NITRO tooling). The script is standalone: no other fi
 
 ## Requirements
 
-- Windows with PowerShell 7.2+ (the userdata ISO is built with the Windows IMAPI2 API; `-InitNsroot` alone also runs
-  on Linux/macOS).
+- PowerShell 7.2+ on Windows or Linux. The userdata ISO is built with the Windows IMAPI2 API on Windows and with
+  `xorriso`, `genisoimage` or `mkisofs` elsewhere; a runner without any of them takes a pre-built ISO (`-UserdataIso`,
+  see below). Linux runner: the ISO build and the `-UserdataIso` check are tested offline, the PowerCLI part of a full
+  deploy from Linux is not tested yet.
 - VMware PowerCLI, once per user: `Install-Module VCF.PowerCLI -Scope CurrentUser` (older name: `VMware.PowerCLI`).
 - The VPX OVF package for ESX (`NSVPX-ESX-<build>_nc_64.ovf` + `.mf` + disk) unpacked on a datastore of the host.
 - HTTPS/443 from this machine to the new NSIP, and the ESXi host's HTTPS API.
@@ -60,9 +62,21 @@ nothing; the LAS modes take `-NsrootPassword` as the current password.
 
 # deploy (same line without -WhatIf); removes the userdata ISO at the end
 
+# pre-built userdata ISO (no ESXi login, no secrets): writes ns01-userdata.iso + ns01-userdata.iso.sha256
+./vmware/Deploy-NsVpx.ps1 -NewUserdataIso ./ns01-userdata.iso -VmName ns01 -Nsip 192.0.2.10 -Gateway 192.0.2.1 `
+    -Snip 192.0.2.11 -DnsServer 192.0.2.53 -NtpServer 192.0.2.123
+# deploy with it: the deploy line above + -UserdataIso ./ns01-userdata.iso (same userdata values)
+
 # only after a failed run, -SkipNsroot or -KeepIso: eject + delete the userdata ISO (VM may keep running)
 ./vmware/Deploy-NsVpx.ps1 -EsxHost esx01.example.org -VmName ns01 -Datastore datastore1 -Cleanup
 ```
+
+**Pre-built userdata ISO** (`-NewUserdataIso` / `-UserdataIso`): for a runner that has no ISO tool, or to build the ISO
+once and keep it with the site's files. The ISO holds only the userdata text (no secrets) and does not depend on the
+firmware build: one ISO per node, valid as long as NSIP, mask, gateway, host name, SNIP, DNS, NTP and `-ExtraConfig`
+stay the same. `<file>.sha256` holds the SHA-256 of the userdata text and of the ISO. A deploy with `-UserdataIso`
+renders the userdata from its own parameters as usual and stops **before the ESXi login** when either hash differs (a
+stale ISO would boot the VPX with old addresses). The deploy copies the ISO into the VM folder and removes only that copy.
 
 The deploy prints the management key pin (`sha256//...`, same format as `curl --pinnedpubkey`); NITRO tools that
 support key pinning can use it until the management certificate is replaced.
@@ -119,6 +133,7 @@ configured".
 | `-MacAddress` | ESXi generated | one MAC per NIC, e.g. to keep the MAC of a rebuilt VM (DHCP, firewall, NAT entries) |
 | `-BiosUuid` | ESXi generated | SMBIOS UUID of the VM (`uuid.bios`), e.g. kept from the old VM (`-ShowIdentity`); `.vmx` notation, `8-4-4-4-12` or 32 hex digits |
 | `-SkipNsroot` | off | no password change; do it at the first login or later with `-InitNsroot` (ISO is kept) |
+| `-UserdataIso` | - | pre-built ISO from `-NewUserdataIso` (local file, `.sha256` next to it) instead of building one |
 | `-KeepIso` | off | keep the userdata ISO after a successful run (remove it later with `-Cleanup`) |
 | `-SetRpcPassword` | off | also prompt for an RPC node password (must be the same on both HA nodes) |
 | `-DisableFeature`, `-DisableMode` | `CH`, `MBF` | switched off after boot; `@()` leaves them as they are |
@@ -129,7 +144,8 @@ configured".
 | `-NoProxy` | off | NITRO calls bypass the system proxy |
 | `-WhatIf` | off | dry run: checks + userdata only |
 
-Other modes: `-ListOvf` (OVFs on all datastores), `-Cleanup` (userdata ISO off the VM and the datastore, for the
+Other modes: `-NewUserdataIso <file>` (only the userdata ISO + `.sha256` from the userdata parameters, no ESXi),
+`-ListOvf` (OVFs on all datastores), `-Cleanup` (userdata ISO off the VM and the datastore, for the
 cases where the deploy kept it),
 `-InitNsroot -Nsip ...` (only step 4 against a running VPX, asks for the current and an optional new password),
 `-ShowIdentity -VmName ...` (MACs and BIOS UUID of an existing VM, see "Rebuild with the same identity"),
@@ -230,8 +246,8 @@ Rollback works: the original VM, powered on again, still has its active license.
    itself. Expect `License Token is valid for: <n> days` and no `HMAC mismatch` in `/var/log/ns.log`; afterwards
    `show ns license` shows "LAS (Fixed Bandwidth)". Remove `/var/tmp/lic` afterwards.
    NITRO alternative: `add system file` (resource `systemfile`) creates `/nsconfig/license/las_key_pair` too, but
-   writes the files as `644` (the VPX's own key pair is `600`) and cannot change that; the ssh route above is the
-   validated one.
+   writes the files as `644` (the VPX's own key pair is `600`) and cannot change that. The apply accepts them:
+   validated on 14.1-73.58 by an unattended rebuild of an HA pair over NITRO only (both nodes ACTIVE).
 4. Optional, only if the old configuration is wanted as well: a full system backup taken earlier (`create system
    backup <name> -level full`), copied to `/var/ns_sys_backup/`, `add system backup <file>`, `restore system backup
    <file>`, warm reboot from the CLI. Do not power the VM off right after a restore: in the lab that left the VPX

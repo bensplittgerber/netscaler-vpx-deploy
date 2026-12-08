@@ -10,7 +10,9 @@
          Import-VApp (thin), sets vCPU / memory / NICs / port group, optional static MAC(s) and BIOS UUID
       2. builds a preboot userdata ISO (NSIP, mask, default route, host name, optional SNIP, DNS, NTP, -ExtraConfig
          lines - never secrets), copies it to the VM folder and attaches it as CD
-         (NetScaler docs: "Apply NetScaler VPX configurations at the first boot ... on VMware ESX")
+         (NetScaler docs: "Apply NetScaler VPX configurations at the first boot ... on VMware ESX").
+         With -UserdataIso a pre-built ISO (from -NewUserdataIso) is used instead; the run stops unless its .sha256
+         file matches both the ISO and the userdata this run's parameters produce.
       3. powers on and waits until the NSIP answers on 443
       4. pins the new VPX's self-signed management key on first contact (printed - use it for the next scripts),
          logs in with the image's default password + new_password (the forced first-login change), optional RPC
@@ -22,6 +24,9 @@
     -InitNsroot: step 4 only, against a running VPX (-FirstLogin: a fresh VPX that still forces the password change,
       e.g. deployed on KVM with kvm/vpx-create.sh). -ListOvf: lists OVFs on all datastores.
     -ShowIdentity: prints MAC(s) and BIOS UUID of an existing VM as -MacAddress / -BiosUuid for its rebuild.
+    -NewUserdataIso <file>: builds only the userdata ISO from the same parameters (-Nsip, -Gateway, -HostName or
+      -VmName, -Snip, -DnsServer, -NtpServer, -ExtraConfig, -Netmask) plus <file>.sha256, no ESXi login - for runners
+      without an ISO tool. The ISO does not depend on the firmware build; rebuild it when one of those values changes.
     -LasRequest: offline LAS activation request on a running VPX (NITRO), downloaded as <name>_activation_request.tgz.
     -LasActivate: uploads the activation file from Citrix Cloud to /nsconfig/license and applies it (-Reboot: save,
       warm reboot, show the licensing mode).
@@ -38,7 +43,8 @@
     ESXi host certificate: PowerCLI cannot pin, so it runs with InvalidCertificateAction Ignore (this session only).
     With -EsxPinnedPublicKey the host's key is compared right before connecting and a mismatch stops the run.
 
-    Windows only (the ISO is built with the Windows IMAPI2 API). Needs VMware PowerCLI:
+    The userdata ISO is built with the Windows IMAPI2 API on Windows, with xorriso / genisoimage / mkisofs elsewhere
+    (Linux), or comes pre-built (-UserdataIso). Needs VMware PowerCLI:
     Install-Module VCF.PowerCLI -Scope CurrentUser  (older name: VMware.PowerCLI)
 
 .EXAMPLE
@@ -47,6 +53,10 @@
     ./Deploy-NsVpx.ps1 -EsxHost esx01.example.org -OvfPath '[datastore1] iso/NSVPX-ESX-14.1-xx.xx_nc_64.ovf' `
         -VmName ns01 -Datastore datastore1 -Nsip 192.0.2.10 -Gateway 192.0.2.1 -DnsServer 192.0.2.53 `
         -NtpServer 192.0.2.123 -Snip 192.0.2.11 -NoProxy -WhatIf
+.EXAMPLE
+    ./Deploy-NsVpx.ps1 -NewUserdataIso ./ns01-userdata.iso -VmName ns01 -Nsip 192.0.2.10 -Gateway 192.0.2.1 `
+        -DnsServer 192.0.2.53 -NtpServer 192.0.2.123 -Snip 192.0.2.11
+    # later, same values: ... -OvfPath ... -VmName ns01 -Nsip 192.0.2.10 ... -UserdataIso ./ns01-userdata.iso
 .EXAMPLE
     ./Deploy-NsVpx.ps1 -EsxHost esx01.example.org -VmName ns01 -Datastore datastore1 -Cleanup
 .EXAMPLE
@@ -69,6 +79,8 @@ param(
     [Parameter(ParameterSetName = 'Identity', Mandatory)][switch]$ShowIdentity,
     [Parameter(ParameterSetName = 'LasRequest', Mandatory)][switch]$LasRequest,
     [Parameter(ParameterSetName = 'LasActivate', Mandatory)][switch]$LasActivate,
+    # build only the userdata ISO (+ <file>.sha256) from the userdata parameters, for a later -UserdataIso
+    [Parameter(ParameterSetName = 'UserdataIso', Mandatory)][string]$NewUserdataIso,
 
     [Parameter(ParameterSetName = 'List', Mandatory)]
     [Parameter(ParameterSetName = 'Deploy', Mandatory)]
@@ -81,25 +93,36 @@ param(
     [Parameter(ParameterSetName = 'Identity')][string]$EsxPinnedPublicKey,
     [Parameter(ParameterSetName = 'Deploy', Mandatory)]
     [Parameter(ParameterSetName = 'Cleanup', Mandatory)]
-    [Parameter(ParameterSetName = 'Identity', Mandatory)][string]$VmName,
+    [Parameter(ParameterSetName = 'Identity', Mandatory)]
+    [Parameter(ParameterSetName = 'UserdataIso')][string]$VmName,
     # datastore for the VM and the userdata ISO (the OVF may sit on another one)
     [Parameter(ParameterSetName = 'Deploy', Mandatory)]
     [Parameter(ParameterSetName = 'Cleanup', Mandatory)][string]$Datastore,
     [Parameter(ParameterSetName = 'Deploy')][string]$Network = 'VM Network',
 
     [Parameter(ParameterSetName = 'Deploy', Mandatory)]
+    [Parameter(ParameterSetName = 'UserdataIso', Mandatory)]
     [Parameter(ParameterSetName = 'InitNsroot', Mandatory)]
     [Parameter(ParameterSetName = 'LasRequest', Mandatory)]
     [Parameter(ParameterSetName = 'LasActivate', Mandatory)][string]$Nsip,
-    [Parameter(ParameterSetName = 'Deploy')][string]$Netmask = '255.255.255.0',
-    [Parameter(ParameterSetName = 'Deploy', Mandatory)][string]$Gateway,
-    [Parameter(ParameterSetName = 'Deploy')][string]$HostName,             # empty: -VmName
-    [Parameter(ParameterSetName = 'Deploy')][string]$Snip,                 # empty: no SNIP (e.g. HA secondary)
-    [Parameter(ParameterSetName = 'Deploy')][string[]]$DnsServer,
-    [Parameter(ParameterSetName = 'Deploy')][string[]]$NtpServer,          # set: NTP server(s) + enable ntp sync
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'UserdataIso')][string]$Netmask = '255.255.255.0',
+    [Parameter(ParameterSetName = 'Deploy', Mandatory)]
+    [Parameter(ParameterSetName = 'UserdataIso', Mandatory)][string]$Gateway,
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'UserdataIso')][string]$HostName,        # empty: -VmName
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'UserdataIso')][string]$Snip,            # empty: no SNIP (e.g. HA secondary)
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'UserdataIso')][string[]]$DnsServer,
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'UserdataIso')][string[]]$NtpServer,     # set: NTP server(s) + enable ntp sync
     # .cli file(s) with extra first-boot lines (features, modes, ...). '#' comments and blank lines are ignored.
     # No secrets: lines containing 'password' are refused.
-    [Parameter(ParameterSetName = 'Deploy')][string[]]$ExtraConfig,
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'UserdataIso')][string[]]$ExtraConfig,
+    # pre-built userdata ISO from -NewUserdataIso (local file, with <file>.sha256 next to it) instead of building one
+    [Parameter(ParameterSetName = 'Deploy')][string]$UserdataIso,
     # warn if the OVF file name does not contain this build (e.g. '14.1-xx.xx' - HA needs the same build on both nodes)
     [Parameter(ParameterSetName = 'Deploy')][string]$ExpectBuild,
     [Parameter(ParameterSetName = 'Deploy')][int]$NumCpu = 2,
@@ -271,7 +294,8 @@ function Set-VmStaticMac($Vm, [string[]]$Mac, [string]$WorkDir) {
     $vmDs = Get-Datastore $Matches.ds
     New-PSDrive -Name vmx -PSProvider VimDatastore -Root '\' -Location $vmDs | Out-Null
     try {
-        $local = Join-Path $WorkDir (Split-Path -Leaf $rel)
+        # datastore paths use '\' on every OS; the local file gets an OS path (Linux runner)
+        $local = Join-Path $WorkDir ($rel -split '\\')[-1]
         Copy-DatastoreItem "vmx:\$rel" $local
         $lines = Get-Content $local
         for ($i = 0; $i -lt $Mac.Count; $i++) {
@@ -281,7 +305,7 @@ function Set-VmStaticMac($Vm, [string[]]$Mac, [string]$WorkDir) {
             $lines += "$e.addressType = `"static`"", "$e.address = `"$($Mac[$i])`"", "$e.checkMACAddress = `"FALSE`""
         }
         [IO.File]::WriteAllText($local, ($lines -join "`n") + "`n", [Text.Encoding]::ASCII)
-        Copy-DatastoreItem $local "vmx:\$(Split-Path -Parent $rel)\" -Force
+        Copy-DatastoreItem $local "vmx:\$($rel -replace '\\[^\\]*$', '')\" -Force
     }
     finally { Remove-PSDrive vmx }
     $vmHost = $Vm.VMHost
@@ -309,7 +333,26 @@ function Format-VmxUuid([string]$Uuid) {
     ($b[0..7] -join ' ') + '-' + ($b[8..15] -join ' ')
 }
 
+function Get-IsoTool {
+    # Windows: IMAPI2 (built in). Elsewhere: the first of xorriso / genisoimage / mkisofs on PATH.
+    if ($IsWindows) { return 'imapi2' }
+    foreach ($t in 'xorriso', 'genisoimage', 'mkisofs') {
+        $c = Get-Command $t -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($c) { return $c }
+    }
+    throw 'No ISO tool found: install xorriso (or genisoimage), or pass a pre-built -UserdataIso (made with -NewUserdataIso).'
+}
+
 function New-UserdataIso([string]$Dir, [string]$Out) {
+    $tool = Get-IsoTool
+    if ($tool -ne 'imapi2') {
+        # ISO 9660 + Joliet + Rock Ridge, volume USERDATA - same content as the IMAPI2 image
+        $isoArgs = @('-quiet', '-o', $Out, '-V', 'USERDATA', '-J', '-r', $Dir)
+        if ($tool.Name -eq 'xorriso') { $isoArgs = @('-as', 'mkisofs') + $isoArgs }
+        $msg = & $tool.Source @isoArgs 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Out)) { throw "$($tool.Name) failed (exit $LASTEXITCODE): $($msg -join ' ')" }
+        return
+    }
     # ISO 9660 + Joliet via the Windows IMAPI2 COM API (no mkisofs/oscdimg needed)
     if (-not ('IsoWriter' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -343,6 +386,63 @@ public static class IsoWriter {
     $fsi.VolumeName = 'USERDATA'
     $fsi.Root.AddTree($Dir, $false)
     [IsoWriter]::Write($Out, $fsi.CreateResultImage().ImageStream)
+}
+
+function Get-Sha256Hex([byte[]]$Bytes) { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLower() }
+
+function Get-UserdataText {
+    # the preboot userdata (no secrets); the same text for the deploy and -NewUserdataIso, so its hash ties them together
+    $cfg = @("add route 0.0.0.0 0.0.0.0 $Gateway", "set ns hostName $HostName")
+    if ($Snip) { $cfg += "add ns ip $Snip $Netmask -type SNIP" }
+    foreach ($d in $DnsServer) { $cfg += "add dns nameServer $d" }
+    foreach ($n in $NtpServer) { $cfg += "add ntp server $n" }
+    if ($NtpServer) { $cfg += 'enable ntp sync' }
+    if ($ExtraConfig) {
+        $extra = @(Get-Content $ExtraConfig | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') })
+        if ($extra -match 'password') { throw "$ExtraConfig contains 'password' - no secrets in the userdata ISO." }
+        if ($extra -match '[<>&]') { throw "$ExtraConfig contains < > or & - not allowed inside the userdata XML." }
+        $cfg += $extra
+    }
+    # explicit LF, so the text (and its hash) is the same whatever line endings this file was checked out with
+    @(
+        '<NS-PRE-BOOT-CONFIG>'
+        '    <NS-CONFIG>'
+        ($cfg | ForEach-Object { "        $_" })
+        '    </NS-CONFIG>'
+        '    <NS-BOOTSTRAP>'
+        '        <SKIP-DEFAULT-BOOTSTRAP>YES</SKIP-DEFAULT-BOOTSTRAP>'
+        '        <NEW-BOOTSTRAP-SEQUENCE>YES</NEW-BOOTSTRAP-SEQUENCE>'
+        '        <MGMT-INTERFACE-CONFIG>'
+        '            <INTERFACE-NUM>eth0</INTERFACE-NUM>'
+        "            <IP>$Nsip</IP>"
+        "            <SUBNET-MASK>$Netmask</SUBNET-MASK>"
+        '        </MGMT-INTERFACE-CONFIG>'
+        '    </NS-BOOTSTRAP>'
+        '</NS-PRE-BOOT-CONFIG>'
+    ) -join "`n"
+}
+
+function Read-IsoSidecar([string]$Iso) {
+    # <iso>.sha256: 'userdata <hex>' and 'iso <hex>' lines ('#' = comment)
+    $side = "$Iso.sha256"
+    if (-not (Test-Path -LiteralPath $side -PathType Leaf)) { throw "$side missing - build the ISO with -NewUserdataIso." }
+    $h = @{}
+    foreach ($l in Get-Content -LiteralPath $side) { if ($l -match '^(userdata|iso)\s+([0-9a-f]{64})\s*$') { $h[$Matches[1]] = $Matches[2] } }
+    if (-not $h.userdata -or -not $h.iso) { throw "$side has no 'userdata <sha256>' / 'iso <sha256>' line." }
+    $h
+}
+
+function Assert-UserdataIso([string]$Iso, [string]$Text) {
+    # stops before any change when the pre-built ISO is not the one -NewUserdataIso wrote for exactly these values
+    if (-not (Test-Path -LiteralPath $Iso -PathType Leaf)) { throw "-UserdataIso $Iso not found." }
+    $h = Read-IsoSidecar $Iso
+    if ((Get-Sha256Hex ([IO.File]::ReadAllBytes($Iso))) -ne $h.iso) { throw "$Iso does not match its .sha256 (changed or replaced since -NewUserdataIso) - stopped." }
+    $ud = Get-Sha256Hex ([Text.Encoding]::ASCII.GetBytes($Text))
+    if ($ud -ne $h.userdata) {
+        throw ("$Iso was built for other values than this run (NSIP, mask, gateway, host name, SNIP, DNS, NTP or -ExtraConfig) - " +
+            'stopped. Rebuild it with -NewUserdataIso and this run''s values.')
+    }
+    Write-Host "  [OK]      userdata ISO $([IO.Path]::GetFileName($Iso)) matches this run (userdata sha256 $($ud.Substring(0, 16))...)" -ForegroundColor Green
 }
 
 function Read-Secret([string]$Prompt, [switch]$Confirm, [switch]$AllowEmpty) {
@@ -606,7 +706,40 @@ if ($LasActivate) {
     return
 }
 
-if (-not $IsWindows) { throw 'Windows only: the userdata ISO is built with the Windows IMAPI2 API.' }
+if ($PSCmdlet.ParameterSetName -in 'Deploy', 'UserdataIso') {
+    if (-not $HostName) { throw '-HostName or -VmName is needed for the userdata.' }
+    $userdata = Get-UserdataText
+}
+if ($NewUserdataIso) {
+    # build only the ISO + .sha256 (no ESXi, no secrets); a later deploy with the same values takes it as -UserdataIso
+    $out = [IO.Path]::GetFullPath($NewUserdataIso, (Get-Location).ProviderPath)
+    Write-Host "userdata:`n$userdata" -ForegroundColor DarkGray
+    if (Test-Path -LiteralPath $out) { throw "$out exists - remove it (and $out.sha256) first." }
+    if ($dryRun) { Write-Host "WhatIf: would write $out and $out.sha256 ($(if ($IsWindows) { 'IMAPI2' } else { (Get-IsoTool).Name }))." -ForegroundColor Yellow; return }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) "nsvpx-iso-$(Get-Date -f yyyyMMddHHmmss)"
+    New-Item -ItemType Directory $tmp | Out-Null
+    try {
+        [IO.File]::WriteAllText((Join-Path $tmp 'userdata'), $userdata, [Text.Encoding]::ASCII)
+        New-UserdataIso -Dir $tmp -Out $out
+    }
+    finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
+    $ud = Get-Sha256Hex ([Text.Encoding]::ASCII.GetBytes($userdata))
+    $iso = Get-Sha256Hex ([IO.File]::ReadAllBytes($out))
+    [IO.File]::WriteAllText("$out.sha256", (@(
+        "# Deploy-NsVpx.ps1 -UserdataIso: SHA-256 of the userdata text and of the ISO (host $HostName, NSIP $Nsip)"
+        "userdata $ud"
+        "iso $iso") -join "`n") + "`n")
+    Write-Host "Done: $out (+ .sha256), userdata sha256 $($ud.Substring(0, 16))..." -ForegroundColor Green
+    Write-Host 'Deploy with the same userdata values and -UserdataIso <this file>; rebuild it when one of them changes.' -ForegroundColor DarkGray
+    return
+}
+if ($UserdataIso) {
+    # checked before the ESXi login: a stale ISO would boot the VPX with old addresses
+    $UserdataIso = [IO.Path]::GetFullPath($UserdataIso, (Get-Location).ProviderPath)
+    Assert-UserdataIso $UserdataIso $userdata
+} elseif ($PSCmdlet.ParameterSetName -eq 'Deploy') {
+    $null = Get-IsoTool   # fail before the ESXi login when this runner cannot build the ISO
+}
 if (-not (Get-Module -ListAvailable VMware.VimAutomation.Core)) {
     throw 'VMware PowerCLI missing - run once: Install-Module VCF.PowerCLI -Scope CurrentUser'
 }
@@ -675,60 +808,38 @@ try {
     $srcRel = $Matches.p -replace '/', '\'
     New-PSDrive -Name src -PSProvider VimDatastore -Root '\' -Location $srcDs | Out-Null
     if (-not (Test-Path "src:\$srcRel")) { throw "$OvfPath not found (see -ListOvf)." }
-    if ($ExpectBuild -and (Split-Path -Leaf $srcRel) -notmatch [regex]::Escape($ExpectBuild)) {
+    if ($ExpectBuild -and ($srcRel -split '\\')[-1] -notmatch [regex]::Escape($ExpectBuild)) {
         Write-Warning "OVF name does not contain $ExpectBuild. HA needs the same build on both nodes."
     }
 
-    # --- userdata (no secrets) ---------------------------------------------------------------------------------
-    $cfg = @("add route 0.0.0.0 0.0.0.0 $Gateway", "set ns hostName $HostName")
-    if ($Snip) { $cfg += "add ns ip $Snip $Netmask -type SNIP" }
-    foreach ($d in $DnsServer) { $cfg += "add dns nameServer $d" }
-    foreach ($n in $NtpServer) { $cfg += "add ntp server $n" }
-    if ($NtpServer) { $cfg += 'enable ntp sync' }
-    if ($ExtraConfig) {
-        $extra = @(Get-Content $ExtraConfig | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') })
-        if ($extra -match 'password') { throw "$ExtraConfig contains 'password' - no secrets in the userdata ISO." }
-        if ($extra -match '[<>&]') { throw "$ExtraConfig contains < > or & - not allowed inside the userdata XML." }
-        $cfg += $extra
-    }
-    $userdata = @"
-<NS-PRE-BOOT-CONFIG>
-    <NS-CONFIG>
-$(($cfg | ForEach-Object { "        $_" }) -join "`n")
-    </NS-CONFIG>
-    <NS-BOOTSTRAP>
-        <SKIP-DEFAULT-BOOTSTRAP>YES</SKIP-DEFAULT-BOOTSTRAP>
-        <NEW-BOOTSTRAP-SEQUENCE>YES</NEW-BOOTSTRAP-SEQUENCE>
-        <MGMT-INTERFACE-CONFIG>
-            <INTERFACE-NUM>eth0</INTERFACE-NUM>
-            <IP>$Nsip</IP>
-            <SUBNET-MASK>$Netmask</SUBNET-MASK>
-        </MGMT-INTERFACE-CONFIG>
-    </NS-BOOTSTRAP>
-</NS-PRE-BOOT-CONFIG>
-"@
+    # --- userdata (no secrets; built before the ESXi login) -----------------------------------------------------
     Write-Host "userdata:`n$userdata" -ForegroundColor DarkGray
-    if ($dryRun) { Write-Host "WhatIf: would import $OvfPath as $VmName on $Datastore ($NumCpu vCPU, $MemoryGB GB, $NicCount NIC(s)$(if ($NicType) { " $NicType" }) on $Network$(if ($BiosUuid) { ", BIOS UUID $BiosUuid" })), attach $isoName, power on$(if (-not $SkipNsroot) { ", change the nsroot password via NITRO$(if (-not $KeepIso) { ', remove the ISO' })" })." -ForegroundColor Yellow; return }
+    if ($dryRun) { Write-Host "WhatIf: would import $OvfPath as $VmName on $Datastore ($NumCpu vCPU, $MemoryGB GB, $NicCount NIC(s)$(if ($NicType) { " $NicType" }) on $Network$(if ($BiosUuid) { ", BIOS UUID $BiosUuid" })), attach $isoName$(if ($UserdataIso) { " (pre-built $UserdataIso)" }), power on$(if (-not $SkipNsroot) { ", change the nsroot password via NITRO$(if (-not $KeepIso) { ', remove the ISO' })" })." -ForegroundColor Yellow; return }
     $secrets = if (-not $SkipNsroot) { Read-NsrootSecrets }
 
     $work = Join-Path ([IO.Path]::GetTempPath()) "nsvpx-$(Get-Date -f yyyyMMddHHmmss)"
-    New-Item -ItemType Directory "$work\ovf", "$work\iso" | Out-Null
+    # local paths in OS form (Linux runner); datastore paths (src:\, ds:\) keep '\'
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $ovfDir = Join-Path $work 'ovf'
+    $isoDir = Join-Path $work 'iso'
+    New-Item -ItemType Directory $ovfDir, $isoDir | Out-Null
     try {
         # --- OVF package: .ovf + .mf + disk(s) from the same folder ---------------------------------------------
-        $srcDir  = Split-Path -Parent $srcRel
-        $ovfLeaf = Split-Path -Leaf $srcRel
-        Copy-DatastoreItem "src:\$srcRel" "$work\ovf\"
-        $refs = [xml](Get-Content -Raw "$work\ovf\$ovfLeaf")
+        $srcDir  = $srcRel -replace '\\?[^\\]*$', ''
+        $ovfLeaf = ($srcRel -split '\\')[-1]
+        Copy-DatastoreItem "src:\$srcRel" "$ovfDir$sep"
+        $refs = [xml](Get-Content -Raw (Join-Path $ovfDir $ovfLeaf))
         $files = @($refs.Envelope.References.File | ForEach-Object href) + ($ovfLeaf -replace '\.ovf$', '.mf')
         foreach ($f in $files) {
-            if (Test-Path "src:\$srcDir\$f") { Write-Host "copy $f"; Copy-DatastoreItem "src:\$srcDir\$f" "$work\ovf\" }
+            $p = if ($srcDir) { "src:\$srcDir\$f" } else { "src:\$f" }
+            if (Test-Path $p) { Write-Host "copy $f"; Copy-DatastoreItem $p "$ovfDir$sep" }
         }
         Remove-PSDrive src
 
         # --- import ---------------------------------------------------------------------------------------------
         $vmhost = Get-VMHost $EsxHost -ErrorAction SilentlyContinue
         if (-not $vmhost) { $vmhost = Get-VMHost | Select-Object -First 1 }
-        $vm = Import-VApp -Source "$work\ovf\$ovfLeaf" -VMHost $vmhost -Datastore $ds -Name $VmName -DiskStorageFormat Thin
+        $vm = Import-VApp -Source (Join-Path $ovfDir $ovfLeaf) -VMHost $vmhost -Datastore $ds -Name $VmName -DiskStorageFormat Thin
         $vm = Set-VM $vm -NumCpu $NumCpu -MemoryGB $MemoryGB -Confirm:$false
         # -NicType converts the OVF's NIC(s); extra NICs get -NicType or the OVF's first NIC type
         $nics = @(Get-NetworkAdapter -VM $vm)
@@ -744,9 +855,14 @@ $(($cfg | ForEach-Object { "        $_" }) -join "`n")
         Get-NetworkAdapter -VM $vm | Set-NetworkAdapter -NetworkName $Network -StartConnected:$true -Confirm:$false | Out-Null
 
         # --- userdata ISO -> datastore -> CD drive ---------------------------------------------------------------
-        Set-Content -Path "$work\iso\userdata" -Value $userdata -NoNewline -Encoding ascii
-        New-UserdataIso -Dir "$work\iso" -Out "$work\$isoName"
-        Copy-DatastoreItem "$work\$isoName" "ds:\$VmName\"
+        $isoLocal = Join-Path $work $isoName
+        if ($UserdataIso) {
+            Copy-Item -LiteralPath $UserdataIso $isoLocal   # checked against its .sha256 before the ESXi login
+        } else {
+            [IO.File]::WriteAllText((Join-Path $isoDir 'userdata'), $userdata, [Text.Encoding]::ASCII)
+            New-UserdataIso -Dir $isoDir -Out $isoLocal
+        }
+        Copy-DatastoreItem $isoLocal "ds:\$VmName\"
         New-CDDrive -VM $vm -IsoPath "[$Datastore] $VmName/$isoName" -StartConnected | Out-Null
 
         Start-VM $vm | Out-Null
