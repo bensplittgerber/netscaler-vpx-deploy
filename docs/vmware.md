@@ -8,7 +8,8 @@ configuration (CLI, GUI or NITRO tooling). The script is standalone: no other fi
 
 - PowerShell 7.2+ on Windows or Linux. The userdata ISO is built with the Windows IMAPI2 API on Windows and with
   `xorriso`, `genisoimage` or `mkisofs` elsewhere; a runner without any of them takes a pre-built ISO (`-UserdataIso`,
-  see below). Linux runner: the ISO build and the `-UserdataIso` check are tested offline, the PowerCLI part of a full
+  see below). Linux runner: the ISO build is tested on Ubuntu 26.04 with `xorriso` (same userdata SHA-256 as
+  on Windows), the `-UserdataIso` check offline; the PowerCLI part of a full
   deploy from Linux is not tested yet.
 - VMware PowerCLI, once per user: `Install-Module VCF.PowerCLI -Scope CurrentUser` (older name: `VMware.PowerCLI`).
 - The VPX OVF package for ESX (`NSVPX-ESX-<build>_nc_64.ovf` + `.mf` + disk) unpacked on a datastore of the host.

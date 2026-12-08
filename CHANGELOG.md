@@ -8,7 +8,8 @@ on [SemVer](https://semver.org/).
 ### Added
 - `Deploy-NsVpx.ps1` on Linux: the userdata ISO is built with `xorriso` / `genisoimage` / `mkisofs` when not on
   Windows (Windows keeps IMAPI2); the run checks for a tool before the ESXi login. Local work paths are OS-neutral.
-  Tested offline; a full deploy from a Linux runner (PowerCLI datastore copy, `Import-VApp`) is not validated yet.
+  ISO build tested on Ubuntu 26.04 (pwsh + `xorriso`): same userdata SHA-256 as on Windows for the same values;
+  a full deploy from a Linux runner (PowerCLI datastore copy, `Import-VApp`) is not validated yet.
 - `-NewUserdataIso <file>`: builds only the userdata ISO + `<file>.sha256` (SHA-256 of the userdata text and of the
   ISO) from the userdata parameters, without ESXi or secrets. `-UserdataIso <file>`: the deploy takes that ISO instead
   of building one and stops before the ESXi login unless both hashes match this run's userdata - for runners without
