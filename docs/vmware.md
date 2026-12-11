@@ -26,7 +26,8 @@ configuration (CLI, GUI or NITRO tooling). The script is standalone: no other fi
    sets vCPU, memory, NIC count, port group and optional static MAC addresses.
 2. Builds a **preboot userdata ISO** (NetScaler: "Apply NetScaler VPX configurations at the first boot of the
    NetScaler appliance on VMware ESX") with NSIP + mask, default route, host name, optional SNIP, DNS and NTP
-   servers and the lines of `-ExtraConfig`, copies it into the VM folder and attaches it as CD drive. The ISO holds
+   servers, `set ns vpxparam -cpuyield YES` (`-CpuYield`) and the lines of `-ExtraConfig`, copies it into the VM
+   folder and attaches it as CD drive. The ISO holds
    **no secrets**: `-ExtraConfig` lines containing `password` are refused.
 3. Powers the VM on and waits up to 15 minutes for 443 on the NSIP.
 4. Reads the new VPX's self-signed management certificate key and **pins it on first contact** (printed as
@@ -78,8 +79,8 @@ nothing; the LAS modes take `-NsrootPassword` as the current password.
 
 **Pre-built userdata ISO** (`-NewUserdataIso` / `-UserdataIso`): for a runner that has no ISO tool, or to build the ISO
 once and keep it with the site's files. The ISO holds only the userdata text (no secrets) and does not depend on the
-firmware build: one ISO per node, valid as long as NSIP, mask, gateway, host name, SNIP, DNS, NTP and `-ExtraConfig`
-stay the same. `<file>.sha256` holds the SHA-256 of the userdata text and of the ISO. A deploy with `-UserdataIso`
+firmware build: one ISO per node, valid as long as NSIP, mask, gateway, host name, SNIP, DNS, NTP, `-CpuYield` and
+`-ExtraConfig` stay the same. `<file>.sha256` holds the SHA-256 of the userdata text and of the ISO. A deploy with `-UserdataIso`
 renders the userdata from its own parameters as usual and stops **before the ESXi login** when either hash differs (a
 stale ISO would boot the VPX with old addresses). The deploy copies the ISO into the VM folder and removes only that copy.
 
@@ -132,6 +133,7 @@ configured".
 | `-Snip` | none | SNIP at first boot; leave empty for an HA secondary (the primary's SNIP floats over) |
 | `-DnsServer`, `-NtpServer` | none | one or more; NTP also enables `ntp sync` |
 | `-ExtraConfig` | none | `.cli` file(s) with more first-boot lines (`enable ns feature ...`, modes); `#` = comment |
+| `-CpuYield` | `YES` | first-boot `set ns vpxparam -cpuyield <value>`. `YES`: the packet engine gives idle CPU back to the host. VPX default (`DEFAULT`, not set): one vCPU at 100 % host CPU even without traffic - measured on ESXi 8.0.3 with 14.1-73.58 / 73.66: about 1.8 GHz per VPX, about 0.3 GHz with `YES`. Per node: HA does not sync it ("This setting will not be propagated to other nodes"). `restore system backup` resets it to `DEFAULT` |
 | `-ExpectBuild` | none | warn if the OVF name does not contain this build (HA needs the same build on both nodes) |
 | `-NumCpu`, `-MemoryGB`, `-NicCount` | 2, 2, 1 | VM size; NICs 0/1, 1/1, 1/2, ... all on `-Network` |
 | `-NicType` | as in the OVF (E1000) | `Vmxnet3` or `E1000` for all NICs (VMXNET3: paravirtual, less host CPU) |
