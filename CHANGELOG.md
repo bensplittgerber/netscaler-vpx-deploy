@@ -3,6 +3,19 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `Deploy-NsVpx.ps1 -CpuYield YES|NO|DEFAULT` (default `YES`): writes `set ns vpxparam -cpuyield <value>` into the
+  first-boot userdata, like `kvm/vpx-create.sh` already did. Without it a VPX on ESXi keeps one vCPU at 100 % host CPU
+  even without traffic: measured on ESXi 8.0.3 with 14.1-73.58 / 73.66, about 1.8 GHz per VPX before and about
+  0.3 GHz after `cpuyield YES` (no reboot needed). `DEFAULT` leaves it out (the old behaviour).
+
+### Changed
+- The userdata now contains the cpuyield line by default, so its SHA-256 changes: an ISO built with
+  `-NewUserdataIso` by 1.5.0 no longer matches a deploy of this version (the run stops before the ESXi login). Build
+  it again, or pass `-CpuYield DEFAULT` to reproduce the 1.5.0 userdata.
+
 ## [1.5.0] - 2026-12-09
 
 ESXi deploy from a Linux runner, and a pre-built userdata ISO for runners without an ISO tool. Validated end to end

@@ -8,7 +8,7 @@
     Deploy (-OvfPath):
       1. copies the OVF package (.ovf, .mf, disks) from the datastore to a temp folder and imports it with PowerCLI
          Import-VApp (thin), sets vCPU / memory / NICs / port group, optional static MAC(s) and BIOS UUID
-      2. builds a preboot userdata ISO (NSIP, mask, default route, host name, optional SNIP, DNS, NTP, -ExtraConfig
+      2. builds a preboot userdata ISO (NSIP, mask, default route, host name, optional SNIP, DNS, NTP, cpuyield, -ExtraConfig
          lines - never secrets), copies it to the VM folder and attaches it as CD
          (NetScaler docs: "Apply NetScaler VPX configurations at the first boot ... on VMware ESX").
          With -UserdataIso a pre-built ISO (from -NewUserdataIso) is used instead; the run stops unless its .sha256
@@ -25,7 +25,7 @@
       e.g. deployed on KVM with kvm/vpx-create.sh). -ListOvf: lists OVFs on all datastores.
     -ShowIdentity: prints MAC(s) and BIOS UUID of an existing VM as -MacAddress / -BiosUuid for its rebuild.
     -NewUserdataIso <file>: builds only the userdata ISO from the same parameters (-Nsip, -Gateway, -HostName or
-      -VmName, -Snip, -DnsServer, -NtpServer, -ExtraConfig, -Netmask) plus <file>.sha256, no ESXi login - for runners
+      -VmName, -Snip, -DnsServer, -NtpServer, -CpuYield, -ExtraConfig, -Netmask) plus <file>.sha256, no ESXi login - for runners
       without an ISO tool. The ISO does not depend on the firmware build; rebuild it when one of those values changes.
     -LasRequest: offline LAS activation request on a running VPX (NITRO), downloaded as <name>_activation_request.tgz.
     -LasActivate: uploads the activation file from Citrix Cloud to /nsconfig/license and applies it (-Reboot: save,
@@ -121,6 +121,10 @@ param(
     # No secrets: lines containing 'password' are refused.
     [Parameter(ParameterSetName = 'Deploy')]
     [Parameter(ParameterSetName = 'UserdataIso')][string[]]$ExtraConfig,
+    # first boot: set ns vpxparam -cpuyield. YES = the packet engine gives idle CPU back to the host (VPX default:
+    # one vCPU busy at 100 % host CPU even without traffic). Per node, not synced by HA. DEFAULT = not set
+    [Parameter(ParameterSetName = 'Deploy')]
+    [Parameter(ParameterSetName = 'UserdataIso')][ValidateSet('YES', 'NO', 'DEFAULT')][string]$CpuYield = 'YES',
     # pre-built userdata ISO from -NewUserdataIso (local file, with <file>.sha256 next to it) instead of building one
     [Parameter(ParameterSetName = 'Deploy')][string]$UserdataIso,
     # warn if the OVF file name does not contain this build (e.g. '14.1-xx.xx' - HA needs the same build on both nodes)
@@ -414,6 +418,7 @@ function Get-UserdataText {
     foreach ($d in $DnsServer) { $cfg += "add dns nameServer $d" }
     foreach ($n in $NtpServer) { $cfg += "add ntp server $n" }
     if ($NtpServer) { $cfg += 'enable ntp sync' }
+    if ($CpuYield -ne 'DEFAULT') { $cfg += "set ns vpxparam -cpuyield $CpuYield" }
     if ($ExtraConfig) {
         $extra = @(Get-Content $ExtraConfig | ForEach-Object Trim | Where-Object { $_ -and -not $_.StartsWith('#') })
         if ($extra -match 'password') { throw "$ExtraConfig contains 'password' - no secrets in the userdata ISO." }
