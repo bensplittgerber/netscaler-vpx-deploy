@@ -3,7 +3,12 @@
 All notable changes to this project. Format based on [Keep a Changelog](https://keepachangelog.com/), versioning based
 on [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-12
+
+CPU yield on ESXi: new VMs start with `set ns vpxparam -cpuyield YES` in their first-boot userdata, so an idle VPX
+no longer holds one vCPU at 100 % host CPU. Tested offline (userdata with and without the line); the first-boot
+effect on ESXi has not been seen in a deploy yet. A userdata ISO pre-built with 1.5.0 needs to be built again, or the
+deploy run with `-CpuYield DEFAULT`.
 
 ### Added
 - `Deploy-NsVpx.ps1 -CpuYield YES|NO|DEFAULT` (default `YES`): writes `set ns vpxparam -cpuyield <value>` into the
@@ -144,6 +149,7 @@ Validated on NetScaler 14.1 build 73.46 with E1000 and VMXNET3, 1 and 2 NICs.
 - `docs/vmware.md`: requirements, what the script does, usage, parameters, notes, screenshots, next steps
   (default SSL profile, HTTPS-only management, CA-signed management certificate)
 
+[1.6.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.6.0
 [1.5.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.5.0
 [1.4.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.4.0
 [1.3.0]: https://github.com/bensplittgerber/netscaler-vpx-deploy/releases/tag/v1.3.0
